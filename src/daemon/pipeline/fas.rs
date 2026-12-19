@@ -131,7 +131,20 @@ impl Daemon {
         }
 
         let active_default = self.default_mode();
-        let current_profile = self.last.profile_mode.unwrap_or(active_default);
+        // FAS tuning follows the configured game profile.
+        let target_mode = if is_game {
+            game_cfg
+                .and_then(|cfg| cfg.mode.as_deref())
+                .and_then(|mode| mode.parse::<ProfileMode>().ok())
+                .unwrap_or(ProfileMode::Performance)
+        } else {
+            active_default
+        };
+        let current_profile = if is_game {
+            target_mode
+        } else {
+            self.last.profile_mode.unwrap_or(active_default)
+        };
         let pending_tuning = if self.last_fas_tuning_mode != Some(current_profile) {
             self._shared_settings
                 .read()
@@ -174,6 +187,7 @@ impl Daemon {
                 governor,
                 self.last.pid,
                 enable_dnd,
+                target_mode,
                 pending_tuning,
             )
             .await
@@ -191,6 +205,7 @@ impl Daemon {
         game_governor: &str,
         pid: Option<i32>,
         enable_dnd: bool,
+        target_mode: ProfileMode,
         pending_tuning: Option<crate::core::fas::FasTuning>,
     ) -> Result<bool> {
         let fallback_fps = self.sample_tick_fps().map(|r| r.fps);
@@ -241,7 +256,9 @@ impl Daemon {
                 debug!(target: "hannibomb::fas", "FAS decision: MAINTAIN → no change");
                 Ok(true)
             }
-            ScalingAction::Reduce => self.apply_reduce_to_default(game_governor, enable_dnd),
+            ScalingAction::Reduce => {
+                self.apply_reduce_to_default(target_mode, game_governor, enable_dnd)
+            }
         }
     }
 
@@ -265,14 +282,19 @@ impl Daemon {
         Ok(true)
     }
 
-    fn apply_reduce_to_default(&mut self, game_governor: &str, enable_dnd: bool) -> Result<bool> {
+    fn apply_reduce_to_default(
+        &mut self,
+        target_mode: ProfileMode,
+        game_governor: &str,
+        enable_dnd: bool,
+    ) -> Result<bool> {
         let _profile_guard = self
             .profile_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
-        let active_default = self.default_mode();
-        if self.last.profile_mode != Some(active_default) {
-            let res = match active_default {
+
+        if self.last.profile_mode != Some(target_mode) {
+            let res = match target_mode {
                 ProfileMode::Performance | ProfileMode::Fast => {
                     profile::apply_performance_with_config(game_governor, enable_dnd, None)
                 }
@@ -281,16 +303,30 @@ impl Daemon {
             };
 
             if let Err(e) = res {
-                error!(target: "hannibomb::fas", ?e, "FAS decision: REDUCE → failed to apply {:?}", active_default);
+                error!(
+                    target: "hannibomb::fas",
+                    ?e,
+                    "FAS REDUCE: failed to apply configured {:?} profile",
+                    target_mode
+                );
             } else {
-                debug!(target: "hannibomb::fas", "FAS decision: REDUCE → applying {:?}", active_default);
-                self.last.profile_mode = Some(active_default);
+                debug!(
+                    target: "hannibomb::fas",
+                    "FAS REDUCE: restoring configured {:?} profile",
+                    target_mode
+                );
+                self.last.profile_mode = Some(target_mode);
                 self.last.governor =
-                    (active_default != ProfileMode::Powersave).then(|| game_governor.to_owned());
+                    (target_mode != ProfileMode::Powersave).then(|| game_governor.to_owned());
             }
         } else {
-            debug!(target: "hannibomb::fas", "FAS decision: REDUCE → already {:?}, skip", active_default);
+            debug!(
+                target: "hannibomb::fas",
+                "FAS REDUCE: configured profile {:?} already active",
+                target_mode
+            );
         }
+
         Ok(true)
     }
 }
