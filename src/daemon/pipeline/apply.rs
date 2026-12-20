@@ -5,8 +5,8 @@ use crate::core::profile::{self, ProfileMode};
 use crate::daemon::engine::{Daemon, bump_log, should_log_change};
 use crate::platform::binder::{DndMode, GameMode, PowerHintSession, PowerMode};
 use anyhow::Result;
-use tracing::{debug, error, warn};
 use std::sync::Arc;
+use tracing::{debug, error, warn};
 
 impl Daemon {
     /// Apply phase: execute the decided state changes and hardware configurations.
@@ -322,7 +322,18 @@ impl Daemon {
         pids: &[i32],
         gamelist: &GameList,
     ) -> Result<()> {
-        let changed = self.last.pkg.as_deref() != Some(pkg) || self.last.pid != Some(pid);
+        // Resolve the actual game PID before checking whether the session changed.
+        // Prefer the focused PID, then fall back to a verified PID of this package.
+        let primary_pid =
+            if pid > 0 && crate::platform::common::procfs::verify_pid_package(pid, pkg) {
+                Some(pid)
+            } else {
+                pids.iter().copied().find(|candidate| {
+                    crate::platform::common::procfs::verify_pid_package(*candidate, pkg)
+                })
+            };
+
+        let changed = self.last.pkg.as_deref() != Some(pkg) || self.last.pid != primary_pid;
         if changed && should_log_change(&self.last, self.log_debounce_ms) {
             debug!(target: "hannibomb::daemon", "Foreground {} PID={}", pkg, pid);
             bump_log(&mut self.last);
@@ -359,14 +370,6 @@ impl Daemon {
                 _ => ProfileMode::Performance,
             })
             .unwrap_or(ProfileMode::Performance);
-
-        let primary_pid = match pids.first().copied() {
-            Some(p) => Some(p),
-            None if pid > 0 && crate::platform::common::procfs::verify_pid_package(pid, pkg) => {
-                Some(pid)
-            }
-            _ => None,
-        };
 
         let entering_game =
             should_treat_as_game_entry(self.last.pkg.as_deref(), pkg, self.last.screen_awake);
@@ -468,7 +471,8 @@ impl Daemon {
                 .unwrap_or_else(|| "schedutil".to_owned()),
         };
         let desired_gov = (target_mode != ProfileMode::Powersave).then_some(governor.as_str());
-        if self.last.profile_mode != Some(target_mode)
+        if changed
+            || self.last.profile_mode != Some(target_mode)
             || (desired_gov.is_some() && self.last.governor.as_deref() != desired_gov)
         {
             let profile_lock = Arc::clone(&self.profile_lock);
@@ -476,7 +480,11 @@ impl Daemon {
                 let res = match profile_lock.lock() {
                     Ok(_profile_guard) => match target_mode {
                         ProfileMode::Performance | ProfileMode::Fast => {
-                            profile::apply_performance_with_config(&governor, enable_dnd, primary_pid)
+                            profile::apply_performance_with_config(
+                                &governor,
+                                enable_dnd,
+                                primary_pid,
+                            )
                         }
                         ProfileMode::Balance => profile::apply_balance(&governor),
                         ProfileMode::Powersave => profile::apply_powersave(),
