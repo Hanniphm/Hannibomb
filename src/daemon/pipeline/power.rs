@@ -5,6 +5,7 @@
 //! Powersave. The 15% boundary is hysteretic: exactly 15% preserves the prior
 //! low-battery state, while a reading above 15% clears the automatic request.
 
+use crate::core::profile::ProfileMode;
 use std::fs;
 use std::path::PathBuf;
 
@@ -86,6 +87,22 @@ impl PowerPolicyController {
     /// Whether the current profile policy should select Powersave.
     pub fn powersave_requested(&self, android_saver_observed: bool) -> bool {
         android_saver_observed || self.manual_saver_requested || self.low_battery_active
+    }
+
+    /// Resolve Android Saver state requested by an explicit profile selection.
+    /// A live game suspends the OS Saver; low battery remains authoritative otherwise.
+    pub fn desired_android_saver_for_profile(&self, mode: ProfileMode, game_active: bool) -> bool {
+        !game_active && (mode == ProfileMode::Powersave || self.low_battery_active)
+    }
+
+    /// Commit a profile selection after Android accepted the matching Saver state.
+    /// This clears a stale manual Android-Saver request when a non-Powersave profile
+    /// is selected, while preserving the low-battery latch and game override.
+    pub fn on_profile_selected(&mut self, mode: ProfileMode, game_active: bool) {
+        self.manual_saver_requested = mode == ProfileMode::Powersave;
+        self.auto_saver_active = self.low_battery_active;
+        self.game_override_active = game_active;
+        self.persist();
     }
 
     /// Reconcile Android's Battery Saver with HanniBomb's effective state.
@@ -246,6 +263,35 @@ mod tests {
         state.mark_android_saver_command(false);
         assert_eq!(state.reconcile_android_saver(true, false), None);
         assert_eq!(state.reconcile_android_saver(false, false), Some(true));
+    }
+
+    #[test]
+    fn selecting_performance_releases_manual_android_saver() {
+        use crate::core::profile::ProfileMode;
+        let mut state = controller();
+        assert_eq!(state.reconcile_android_saver(false, true), None);
+        assert!(state.powersave_requested(true));
+        assert!(!state.desired_android_saver_for_profile(ProfileMode::Performance, false));
+        state.on_profile_selected(ProfileMode::Performance, false);
+        assert!(!state.powersave_requested(false));
+    }
+
+    #[test]
+    fn low_battery_still_owns_powersave_after_manual_profile_selection() {
+        use crate::core::profile::ProfileMode;
+        let mut state = controller();
+        state.update_battery_level(Some(14));
+        assert!(state.desired_android_saver_for_profile(ProfileMode::Performance, false));
+        state.on_profile_selected(ProfileMode::Performance, false);
+        assert!(state.powersave_requested(false));
+    }
+
+    #[test]
+    fn game_suspends_android_saver_even_when_low_battery_is_active() {
+        use crate::core::profile::ProfileMode;
+        let mut state = controller();
+        state.update_battery_level(Some(10));
+        assert!(!state.desired_android_saver_for_profile(ProfileMode::Performance, true));
     }
 
     #[test]

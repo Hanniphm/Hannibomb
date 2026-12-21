@@ -6,10 +6,17 @@ impl Daemon {
     pub fn ingest(&mut self) -> PipelineInput {
         let (screen_awake, android_battery_saver) = self.status_cache.power_state();
         let battery_pct = crate::core::telemetry::battery::capacity_pct();
-        self.power_policy.update_battery_level(battery_pct);
+        let battery_saver = {
+            let mut policy = self
+                .power_policy
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            policy.update_battery_level(battery_pct);
+            policy.powersave_requested(android_battery_saver)
+        };
         let power = PowerSnapshot {
             screen_awake,
-            battery_saver: self.power_policy.powersave_requested(android_battery_saver),
+            battery_saver,
         };
 
         let override_pkg = self

@@ -17,10 +17,12 @@ impl Daemon {
         game_active: bool,
         android_saver_observed: bool,
     ) {
-        let Some(enable) = self
+        let enable = self
             .power_policy
-            .reconcile_android_saver(game_active, android_saver_observed)
-        else {
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .reconcile_android_saver(game_active, android_saver_observed);
+        let Some(enable) = enable else {
             return;
         };
 
@@ -30,7 +32,10 @@ impl Daemon {
         .await;
         match result {
             Ok(Ok(true)) => {
-                self.power_policy.mark_android_saver_command(enable);
+                self.power_policy
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .mark_android_saver_command(enable);
                 self.status_cache.invalidate_power_cache();
                 tracing::info!(
                     target: "hannibomb::power",

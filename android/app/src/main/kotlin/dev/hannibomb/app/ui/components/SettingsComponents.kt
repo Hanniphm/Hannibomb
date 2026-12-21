@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -127,77 +129,108 @@ fun InfoSettingItem(
     iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     iconTint: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = shape,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .graphicsLayer { alpha = if (enabled) 1f else 0.38f },
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f },
     ) {
-        Row(
-            modifier =
-                Modifier
+        // Long trailing badges consume the Row's unweighted width before the
+        // title Column is measured. On narrow screens this can collapse the
+        // text column to only a few pixels and wrap every character vertically.
+        // Put long values below the description so the title always keeps the
+        // available width; retain the compact trailing badge for short values.
+        val placeBadgeBelow = valueBadge && (valueText.length > 18 || maxWidth < 340.dp)
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = shape,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = iconContainerColor,
-                modifier = Modifier.size(44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (valueBadge) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = valueContainerColor,
+                    shape = RoundedCornerShape(14.dp),
+                    color = iconContainerColor,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (placeBadgeBelow) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = valueContainerColor,
+                            modifier = Modifier.padding(top = 5.dp),
+                        ) {
+                            Text(
+                                text = valueText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
+                                fontWeight = FontWeight.Bold,
+                                color = valueContentColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (valueBadge && !placeBadgeBelow) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = valueContainerColor,
+                    ) {
+                        Text(
+                            text = valueText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
+                            fontWeight = FontWeight.Bold,
+                            color = valueContentColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                } else if (!valueBadge) {
+                    Text(
                         text = valueText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
                         fontWeight = FontWeight.Bold,
                         color = valueContentColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
-            } else {
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = dev.hannibomb.app.ui.theme.GoogleSansRounded,
-                    fontWeight = FontWeight.Bold,
-                    color = valueContentColor,
-                )
             }
         }
     }

@@ -7,46 +7,37 @@
 # verifier 就会读到 pid=? loops=? 并误判接管失败。
 mkdir -p "$DATADIR" "$CONFDIR" "$ASSETDIR" 2>/dev/null
 # 单实例（#6）：避免 Magisk/热更新/手工重复拉起叠跑，放大电流失败黑名单写盘
-QSC_SERVICE_LOCK="$DATADIR/service.lock"
 QSC_SERVICE_LOCK_DIR="$DATADIR/service.lock.d"
 QSC_SERVICE_HAS_FLOCK=0
+
+# Android Toybox flock may reject shell-owned file descriptors.
+# Use atomic mkdir locking instead.
 qsc_service_try_singleton() {
-	local old
-	if command -v flock >/dev/null 2>&1; then
-		# FD 9 持锁至进程退出；非阻塞失败则已有实例。
-		# 只能用单位数 FD：/system/bin/sh（mksh）把 200> 当成命令 `exec 200`，找不到即整个 shell 退出
-		if ! exec 9>"$QSC_SERVICE_LOCK" 2>/dev/null; then
-			echo "qsc: cannot create service lock，exit" >&2
-			return 1
-		fi
-		if flock -n 9 2>/dev/null; then
-			QSC_SERVICE_HAS_FLOCK=1
-			return 0
-		fi
-		old="$(cat "$DATADIR/service_pid" 2>/dev/null | tr -d ' \r\n')"
-		echo "qsc: service already running pid=${old:-?}，exit" >&2
-		return 1
-	fi
-	if mkdir "$QSC_SERVICE_LOCK_DIR" 2>/dev/null; then
-		printf '%s\n' "$$" >"$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null
-		return 0
-	fi
-	old="$(cat "$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null | tr -d ' \r\n')"
-	case "$old" in
-		""|*[!0-9]*)
-			rm -rf "$QSC_SERVICE_LOCK_DIR" 2>/dev/null
-			;;
-		*)
-			if kill -0 "$old" 2>/dev/null; then
-				echo "qsc: service already running pid=$old，exit" >&2
-				return 1
-			fi
-			rm -rf "$QSC_SERVICE_LOCK_DIR" 2>/dev/null
-			;;
-	esac
-	mkdir "$QSC_SERVICE_LOCK_DIR" 2>/dev/null || return 1
-	printf '%s\n' "$$" >"$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null
-	return 0
+    local old
+
+    if mkdir "$QSC_SERVICE_LOCK_DIR" 2>/dev/null; then
+        printf '%s\n' "$$" >"$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null
+        return 0
+    fi
+
+    old="$(cat "$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null | tr -d ' \r\n')"
+
+    case "$old" in
+        ""|*[!0-9]*)
+            rm -rf "$QSC_SERVICE_LOCK_DIR" 2>/dev/null
+            ;;
+        *)
+            if kill -0 "$old" 2>/dev/null; then
+                echo "qsc: service already running pid=$old, exit" >&2
+                return 1
+            fi
+            rm -rf "$QSC_SERVICE_LOCK_DIR" 2>/dev/null
+            ;;
+    esac
+
+    mkdir "$QSC_SERVICE_LOCK_DIR" 2>/dev/null || return 1
+    printf '%s\n' "$$" >"$QSC_SERVICE_LOCK_DIR/pid" 2>/dev/null
+    return 0
 }
 if ! qsc_service_try_singleton; then
 	exit 0

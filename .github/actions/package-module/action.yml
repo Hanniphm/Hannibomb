@@ -49,6 +49,10 @@ runs:
 
         # 1. Base files
         cp -r "$MODULE_DIR"/* "$BUILD_DIR/module/"
+
+        # Exclude local backup files from the distributable module.
+        find "$BUILD_DIR/module" -type f \
+          \( -name "*.bak" -o -name "*.bak-*" -o -name "*~" \) -delete
         mkdir -p "$BUILD_DIR/module/config"
         cp toml/*.toml "$BUILD_DIR/module/config/" 2>/dev/null || cp *.toml "$BUILD_DIR/module/config/" 2>/dev/null || true
         cp -r module/system "$BUILD_DIR/module/" 2>/dev/null || true

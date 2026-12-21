@@ -117,11 +117,11 @@ fn effective_profile(
     requested: ProfileMode,
     game_session: bool,
     screen_awake: bool,
-    battery_saver: bool,
+    powersave_requested: bool,
 ) -> ProfileMode {
     if game_session && screen_awake {
         ProfileMode::Performance
-    } else if !screen_awake || battery_saver {
+    } else if !screen_awake || powersave_requested {
         ProfileMode::Powersave
     } else {
         requested
@@ -162,22 +162,52 @@ impl DaemonContext {
             Err(e) => return Ok(format!("ERR SET_PROFILE persist: {e:#}\n")),
         };
 
-        // A manual default-profile change must not temporarily override an
-        // active game or an automatic/manual Powersave policy. Store the new
-        // preference, but apply the policy-owned mode until the next transition.
-        let effective_mode = self
+        // A user profile selection explicitly supersedes a manually enabled
+        // Android Battery Saver. The low-battery latch and live-game priority
+        // remain authoritative, so Performance cannot bypass the <15% policy.
+        let (game_session, screen_awake) = self
             .current_state
             .read()
             .ok()
-            .map(|state| {
-                effective_profile(
-                    mode,
-                    state.game_session,
-                    state.screen_awake,
-                    state.battery_saver,
-                )
-            })
-            .unwrap_or(mode);
+            .map(|state| (state.game_session, state.screen_awake))
+            .unwrap_or((false, true));
+        let game_active = game_session && screen_awake;
+        let mut power_policy = self
+            .power_policy
+            .lock()
+            .map_err(|_| anyhow!("power policy lock poisoned"))?;
+        let desired_android_saver =
+            power_policy.desired_android_saver_for_profile(mode, game_active);
+        let saver_sync_ok =
+            match crate::platform::binder::set_power_save_mode_enabled(desired_android_saver) {
+                Ok(true) => true,
+                Ok(false) | Err(_) => crate::platform::binder::is_power_save_mode()
+                    .is_ok_and(|actual| actual == desired_android_saver),
+            };
+
+        if saver_sync_ok {
+            power_policy.on_profile_selected(mode, game_active);
+            power_policy.mark_android_saver_command(desired_android_saver);
+            // The Binder power-save cache is process-global; invalidate it so
+            // the next daemon tick observes the profile-selection command.
+            crate::core::system_status::SystemStatusCache::new().invalidate_power_cache();
+        } else {
+            tracing::warn!(
+                target: "hannibomb::power",
+                "Profile selection could not synchronize Android Battery Saver (desired={})",
+                desired_android_saver
+            );
+        }
+
+        let powersave_requested = if saver_sync_ok {
+            power_policy.powersave_requested(false)
+        } else {
+            power_policy
+                .powersave_requested(crate::platform::binder::is_power_save_mode().unwrap_or(false))
+        };
+        let effective_mode =
+            effective_profile(mode, game_session, screen_awake, powersave_requested);
+        drop(power_policy);
 
         let r = match effective_mode {
             ProfileMode::Performance => crate::core::profile::apply_performance(balance_gov),
@@ -343,7 +373,7 @@ mod effective_profile_tests {
     }
 
     #[test]
-    fn powersave_overrides_default_outside_games() {
+    fn policy_powersave_overrides_default_outside_games() {
         assert_eq!(
             effective_profile(ProfileMode::Performance, false, true, true),
             ProfileMode::Powersave

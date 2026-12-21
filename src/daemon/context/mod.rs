@@ -31,6 +31,7 @@ pub struct DaemonContext {
     pub current_log_level: Arc<RwLock<LogLevelCmd>>,
     pub supported_modes: Arc<Vec<DisplayMode>>,
     pub profile_lock: Arc<Mutex<()>>,
+    pub power_policy: Arc<Mutex<crate::daemon::pipeline::power::PowerPolicyController>>,
     pub fas_controller: Option<Arc<tokio::sync::Mutex<crate::core::fas::FasController>>>,
     pub reload_handle: Option<ReloadHandle>,
     pub start_time: std::time::Instant,
