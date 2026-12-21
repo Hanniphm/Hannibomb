@@ -103,6 +103,9 @@ fun ConfigScreen(viewModel: UiViewModel) {
     var logLevel by remember(settings) { mutableStateOf(settings.daemon.logLevel) }
     var checkIntervalMs by remember(settings) { mutableFloatStateOf(settings.daemon.checkIntervalMs.toFloat()) }
     var defaultMode by remember(settings) { mutableStateOf(settings.daemon.defaultMode) }
+    var respectBatterySaver by remember(settings) {
+        mutableStateOf(settings.daemon.respectBatterySaver)
+    }
 
     var defaultGov by remember(settings) { mutableStateOf(settings.cpu.defaultGovernor) }
 
@@ -540,6 +543,14 @@ fun ConfigScreen(viewModel: UiViewModel) {
                                 onWindowAutoRotationChange = { autoRot ->
                                     windowAutoRotation = autoRot
                                     val updated = settings.copy(window = settings.window.copy(autoRotation = autoRot))
+                                    persistChanges(updated)
+                                },
+                                respectBatterySaver = respectBatterySaver,
+                                onRespectBatterySaverChange = { enabled ->
+                                    respectBatterySaver = enabled
+                                    val updated = settings.copy(
+                                        daemon = settings.daemon.copy(respectBatterySaver = enabled),
+                                    )
                                     persistChanges(updated)
                                 },
                             )

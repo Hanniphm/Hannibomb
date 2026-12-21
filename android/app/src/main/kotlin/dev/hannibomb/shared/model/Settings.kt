@@ -18,6 +18,7 @@ data class DaemonConfig(
     val logLevel: String = "info",
     val checkIntervalMs: Long = 2000,
     val defaultMode: String = "balance",
+    val respectBatterySaver: Boolean = false,
 )
 
 data class CpuConfig(

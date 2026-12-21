@@ -87,6 +87,51 @@ fun LazyListScope.batteryChargingConfigPane(
         }
     }
 
+    item(key = "battery_charger_telemetry", contentType = "settings_group") {
+        SettingsSubsection(
+            title = stringResource(R.string.battery_charger_telemetry_title)
+        ) {
+            InfoSettingItem(
+                title = stringResource(R.string.battery_charger_backend),
+                subtitle = "Detected charger hardware",
+                valueText = status.chargerBackend
+                    ?: stringResource(R.string.battery_engine_unavailable),
+                icon = Icons.Outlined.BatteryFull,
+                shape = itemShapeFor(0, 4),
+                valueBadge = true,
+            )
+            InfoSettingItem(
+                title = stringResource(R.string.battery_charger_driver),
+                subtitle = "Kernel driver",
+                valueText = status.chargerDriver
+                    ?: stringResource(R.string.battery_engine_unavailable),
+                icon = Icons.Outlined.Tune,
+                shape = itemShapeFor(1, 4),
+                valueBadge = true,
+            )
+            InfoSettingItem(
+                title = stringResource(R.string.battery_charger_fcc),
+                subtitle = "Read-only kernel telemetry",
+                valueText = status.chargerChargeCurrentUa?.let {
+                    String.format(java.util.Locale.US, "%.2f A", it / 1_000_000.0)
+                } ?: stringResource(R.string.battery_engine_unavailable),
+                icon = Icons.Outlined.Speed,
+                shape = itemShapeFor(2, 4),
+                valueBadge = true,
+            )
+            InfoSettingItem(
+                title = stringResource(R.string.battery_charger_icl),
+                subtitle = "Read-only kernel telemetry",
+                valueText = status.chargerInputCurrentLimitUa?.let {
+                    String.format(java.util.Locale.US, "%.2f A", it / 1_000_000.0)
+                } ?: stringResource(R.string.battery_engine_unavailable),
+                icon = Icons.Outlined.PowerSettingsNew,
+                shape = itemShapeFor(3, 4),
+                valueBadge = true,
+            )
+        }
+    }
+
     item(key = "battery_engine_autocut", contentType = "settings_group") {
         SettingsSubsection(title = stringResource(R.string.battery_engine_autocut_section)) {
             varCutoffCard(

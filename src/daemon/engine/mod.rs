@@ -652,12 +652,16 @@ impl Daemon {
     fn publish_telemetry(&mut self) {
         let game_session = self.is_in_game_session();
         let (screen_awake, android_battery_saver) = self.status_cache.power_state();
+        let respect_battery_saver = self._shared_settings
+            .read()
+            .map(|s| s.daemon.respect_battery_saver)
+            .unwrap_or(false);
         let battery_saver = !game_session
             && self
                 .power_policy
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
-                .powersave_requested(android_battery_saver);
+                .powersave_requested(android_battery_saver, respect_battery_saver);
         self.last.screen_awake = Some(screen_awake);
         self.last.battery_saver = Some(battery_saver);
 

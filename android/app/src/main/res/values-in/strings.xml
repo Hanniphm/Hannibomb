@@ -813,4 +813,12 @@
     <string name="battery_engine_bypass_strategy">Strategi bypass</string>
     <string name="battery_engine_bypass_strategy_desc">SIM membatasi arus baterai; AUTO mengutamakan bypass hardware yang terdeteksi dan kembali ke SIM bila tidak tersedia; OPLUS memakai antarmuka bypass vendor.</string>
 
+    <string name="battery_charger_telemetry_title">TELEMETRI CHARGER SC89890H</string>
+    <string name="battery_charger_backend">Backend charger</string>
+    <string name="battery_charger_driver">Driver kernel</string>
+    <string name="battery_charger_fcc">Arus pengisian (FCC)</string>
+    <string name="battery_charger_icl">Batas arus input (ICL)</string>
+    <string name="config_sec_power_policy">Kebijakan daya</string>
+    <string name="config_respect_battery_saver">Hormati Penghemat Baterai Android</string>
+    <string name="config_respect_battery_saver_desc">Jika aktif, Penghemat Baterai Android dapat sementara mengalihkan daemon ke mode Hemat Daya. Jika nonaktif, profil pilihan Anda tetap aktif.</string>
 </resources>

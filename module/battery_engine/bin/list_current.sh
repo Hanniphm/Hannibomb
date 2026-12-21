@@ -43,6 +43,14 @@ qsc_list_curr_is_input_psy() {
 qsc_list_curr_denied() {
 	local node="$1" base
 	base="${node##*/}"
+
+	# SC89890H FCC/ICL hanya dibaca backend khusus.
+	case "$node" in
+		*/power_supply/sc-charger/constant_charge_current|*/power_supply/sc-charger/input_current_limit)
+			return 0
+			;;
+	esac
+
 	case "$base" in
 		charge_control_limit|thermal_input_current|charge_current|current_now|voltage_now|status|capacity|temp|type|uevent)
 			return 0

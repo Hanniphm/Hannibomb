@@ -204,6 +204,18 @@ engine_status() {
         "$([ "$power_stop" -le 100 ] 2>/dev/null && echo 1 || echo 0)" "$cutoff_display" "$power_start"
     printf 'current_control_enabled=%s\nbypass_enabled=%s\nbypass_level=%s\nbypass_mode=%s\ncurrent_limit_ma=%s\n' \
         "$current_control" "$bypass_enable" "$bypass_display" "$bypass_mode" "$current_limit_ma"
+
+    # Read-only SC89890H telemetry.
+    if [ -f "$ENGINE_ROOT/bin/qsc_status.sh" ]; then
+        sh "$ENGINE_ROOT/bin/qsc_status.sh" 2>/dev/null | awk -F= '
+            $0 == "__QSC_CHARGER_BACKEND__" { capture=1; next }
+            capture && /^__/ { exit }
+            capture && $1 == "backend" { print "charger_backend=" $2 }
+            capture && $1 == "driver" { print "charger_driver=" $2 }
+            capture && $1 == "charge_current_ua" { print "charger_charge_current_ua=" $2 }
+            capture && $1 == "input_current_limit_ua" { print "charger_input_current_limit_ua=" $2 }
+        '
+    fi
 }
 
 require_engine() {

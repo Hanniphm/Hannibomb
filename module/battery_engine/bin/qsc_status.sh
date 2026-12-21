@@ -21,6 +21,7 @@ PSDIR="${QSC_SYSFS_ROOT:-}/sys/class/power_supply"
 [ -f "$LIBDIR/power_saver_plugged.sh" ] && . "$LIBDIR/power_saver_plugged.sh"
 # shellcheck disable=SC1090
 [ -f "$LIBDIR/battery_snapshot.sh" ] && . "$LIBDIR/battery_snapshot.sh"
+[ -f "$LIBDIR/sc8989x.sh" ] && . "$LIBDIR/sc8989x.sh"
 
 _qsc_status_print_snapshot() {
 	printf '__QSC_SNAPSHOT__\n'
@@ -67,6 +68,13 @@ case "${1:-}" in
 esac
 
 _qsc_status_print_snapshot
+
+printf '__QSC_CHARGER_BACKEND__\n'
+if type qsc_sc8989x_status >/dev/null 2>&1; then
+        qsc_sc8989x_status || echo 'backend=unavailable'
+else
+        echo 'backend=unavailable'
+fi
 
 printf '__QSC_MODULE_OFF__\n'
 if [ -f "$DATADIR/module_off" ] || [ -f "$MODULE_DIR/disable" ]; then

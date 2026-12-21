@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
@@ -37,6 +38,8 @@ fun LazyListScope.systemServicesConfigPane(
     // Window
     windowAutoRotation: Boolean,
     onWindowAutoRotationChange: (Boolean) -> Unit,
+    respectBatterySaver: Boolean,
+    onRespectBatterySaverChange: (Boolean) -> Unit,
 ) {
     // 1. Info Card
     item(key = "services_info", contentType = "info_card") {
@@ -130,7 +133,23 @@ fun LazyListScope.systemServicesConfigPane(
         }
     }
 
-    // 5. Window & Display Subsection
+    // 5. Android Battery Saver policy
+    item(key = "battery_saver_policy", contentType = "settings_group") {
+        SettingsSubsection(
+            title = stringResource(R.string.config_sec_power_policy),
+        ) {
+            SwitchSettingItem(
+                title = stringResource(R.string.config_respect_battery_saver),
+                subtitle = stringResource(R.string.config_respect_battery_saver_desc),
+                checked = respectBatterySaver,
+                onCheckedChange = onRespectBatterySaverChange,
+                icon = Icons.Outlined.PowerSettingsNew,
+                shape = itemShapeFor(0, 1),
+            )
+        }
+    }
+
+    // 6. Window & Display Subsection
     item(key = "window_display", contentType = "settings_group") {
         SettingsSubsection(
             title = stringResource(R.string.config_sec_window),

@@ -885,4 +885,12 @@
     <string name="battery_engine_bypass_strategy">Bypass strategy</string>
     <string name="battery_engine_bypass_strategy_desc">SIM limits battery current; AUTO prefers detected hardware bypass and falls back to SIM; OPLUS uses the vendor bypass interface.</string>
 
+    <string name="battery_charger_telemetry_title">SC89890H CHARGER TELEMETRY</string>
+    <string name="battery_charger_backend">Charger backend</string>
+    <string name="battery_charger_driver">Kernel driver</string>
+    <string name="battery_charger_fcc">Charge current (FCC)</string>
+    <string name="battery_charger_icl">Input current limit (ICL)</string>
+    <string name="config_sec_power_policy">Power policy</string>
+    <string name="config_respect_battery_saver">Respect Android Battery Saver</string>
+    <string name="config_respect_battery_saver_desc">When enabled, Android Battery Saver can temporarily switch the daemon to Power Save. When disabled, your selected profile stays active.</string>
 </resources>

@@ -90,6 +90,10 @@ pub struct DaemonConfig {
 
     #[serde(default = "default_mode")]
     pub default_mode: String,
+
+    /// Allow Android Battery Saver to request Powersave.
+    #[serde(default)]
+    pub respect_battery_saver: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

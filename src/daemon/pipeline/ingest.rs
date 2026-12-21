@@ -6,13 +6,17 @@ impl Daemon {
     pub fn ingest(&mut self) -> PipelineInput {
         let (screen_awake, android_battery_saver) = self.status_cache.power_state();
         let battery_pct = crate::core::telemetry::battery::capacity_pct();
+        let respect_battery_saver = self._shared_settings
+            .read()
+            .map(|s| s.daemon.respect_battery_saver)
+            .unwrap_or(false);
         let battery_saver = {
             let mut policy = self
                 .power_policy
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             policy.update_battery_level(battery_pct);
-            policy.powersave_requested(android_battery_saver)
+            policy.powersave_requested(android_battery_saver, respect_battery_saver)
         };
         let power = PowerSnapshot {
             screen_awake,

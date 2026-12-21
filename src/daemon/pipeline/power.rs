@@ -85,8 +85,14 @@ impl PowerPolicyController {
     }
 
     /// Whether the current profile policy should select Powersave.
-    pub fn powersave_requested(&self, android_saver_observed: bool) -> bool {
-        android_saver_observed || self.manual_saver_requested || self.low_battery_active
+    pub fn powersave_requested(
+        &self,
+        android_saver_observed: bool,
+        respect_battery_saver: bool,
+    ) -> bool {
+        (respect_battery_saver && android_saver_observed)
+            || self.manual_saver_requested
+            || self.low_battery_active
     }
 
     /// Resolve Android Saver state requested by an explicit profile selection.
@@ -270,10 +276,17 @@ mod tests {
         use crate::core::profile::ProfileMode;
         let mut state = controller();
         assert_eq!(state.reconcile_android_saver(false, true), None);
-        assert!(state.powersave_requested(true));
+        assert!(state.powersave_requested(true, true));
         assert!(!state.desired_android_saver_for_profile(ProfileMode::Performance, false));
         state.on_profile_selected(ProfileMode::Performance, false);
-        assert!(!state.powersave_requested(false));
+        assert!(!state.powersave_requested(false, false));
+    }
+
+    #[test]
+    fn android_battery_saver_respects_setting() {
+        let state = controller();
+        assert!(!state.powersave_requested(true, false));
+        assert!(state.powersave_requested(true, true));
     }
 
     #[test]
@@ -283,7 +296,7 @@ mod tests {
         state.update_battery_level(Some(14));
         assert!(state.desired_android_saver_for_profile(ProfileMode::Performance, false));
         state.on_profile_selected(ProfileMode::Performance, false);
-        assert!(state.powersave_requested(false));
+        assert!(state.powersave_requested(false, false));
     }
 
     #[test]
@@ -299,7 +312,7 @@ mod tests {
         let mut state = controller();
         state.update_battery_level(Some(10));
         assert_eq!(state.reconcile_android_saver(true, false), None);
-        assert!(state.powersave_requested(false));
+        assert!(state.powersave_requested(false, false));
         assert_eq!(state.reconcile_android_saver(false, false), Some(true));
     }
 }

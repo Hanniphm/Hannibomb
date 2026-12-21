@@ -199,11 +199,25 @@ impl DaemonContext {
             );
         }
 
+        let respect_battery_saver = std::fs::read_to_string(
+            crate::core::config::settings_path(),
+        )
+        .ok()
+        .and_then(|raw| toml::from_str::<toml::Value>(&raw).ok())
+        .and_then(|value| {
+            value.get("daemon")
+                .and_then(|daemon| daemon.get("respect_battery_saver"))
+                .and_then(toml::Value::as_bool)
+        })
+        .unwrap_or(false);
+
         let powersave_requested = if saver_sync_ok {
-            power_policy.powersave_requested(false)
+            power_policy.powersave_requested(false, respect_battery_saver)
         } else {
-            power_policy
-                .powersave_requested(crate::platform::binder::is_power_save_mode().unwrap_or(false))
+            power_policy.powersave_requested(
+                crate::platform::binder::is_power_save_mode().unwrap_or(false),
+                respect_battery_saver,
+            )
         };
         let effective_mode =
             effective_profile(mode, game_session, screen_awake, powersave_requested);

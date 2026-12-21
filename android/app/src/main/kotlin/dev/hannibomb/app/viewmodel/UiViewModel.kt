@@ -55,6 +55,11 @@ data class BatteryEngineStatus(
     val bypassLevel: Int = 85,
     val bypassMode: String = "sim",
     val currentLimitMa: Int = 1500,
+    val chargerBackend: String? = null,
+    val chargerDriver: String? = null,
+    val chargerChargeCurrentUa: Long? = null,
+    val chargerInputCurrentLimitUa: Long? = null,
+    val chargerTelemetryAvailable: Boolean = false,
 )
 
 data class AppInfoItem(
@@ -652,6 +657,14 @@ class UiViewModel(
             bypassLevel = number("bypass_level", 85).coerceIn(1, 100),
             bypassMode = fields["bypass_mode"]?.takeIf { it in setOf("sim", "auto", "oplus") } ?: "sim",
             currentLimitMa = number("current_limit_ma", 1500).coerceIn(100, 5000),
+            chargerBackend = fields["charger_backend"]?.takeIf { it.isNotBlank() },
+            chargerDriver = fields["charger_driver"]?.takeIf { it.isNotBlank() },
+            chargerChargeCurrentUa = fields["charger_charge_current_ua"]?.toLongOrNull()?.takeIf { it >= 0 },
+            chargerInputCurrentLimitUa = fields["charger_input_current_limit_ua"]?.toLongOrNull()?.takeIf { it >= 0 },
+            chargerTelemetryAvailable =
+                fields["charger_backend"] == "SC89890H" &&
+                fields["charger_charge_current_ua"]?.toLongOrNull() != null &&
+                fields["charger_input_current_limit_ua"]?.toLongOrNull() != null,
         )
     }
 
