@@ -7,8 +7,8 @@ use tokio::sync::mpsc;
 
 #[test]
 fn test_cli_native_fps_cap_option() {
-    use hannibomb::cli::Cli;
     use clap::Parser;
+    use hannibomb::cli::Cli;
 
     assert!(
         Cli::try_parse_from([
@@ -128,8 +128,8 @@ fn test_get_process_package() {
 
 #[test]
 fn test_cli_binder_clap_parsing_new_hal_commands() {
-    use hannibomb::cli::{BinderCommands, Cli, CliGameMode, Commands};
     use clap::Parser;
+    use hannibomb::cli::{BinderCommands, Cli, CliGameMode, Commands};
 
     assert!(Cli::try_parse_from(["hannibombctl", "binder", "test"]).is_err());
 
@@ -214,9 +214,11 @@ async fn test_cli_binder_commands() {
             .is_ok()
     );
     assert!(
-        hannibomb::cli::commands::binder::handle_binder(BinderCommands::Memtrack { pid: Some(1234) })
-            .await
-            .is_ok()
+        hannibomb::cli::commands::binder::handle_binder(BinderCommands::Memtrack {
+            pid: Some(1234)
+        })
+        .await
+        .is_ok()
     );
     assert!(
         hannibomb::cli::commands::binder::handle_binder(BinderCommands::Game {
@@ -380,7 +382,9 @@ fn test_power_hal_actuator() {
 
 #[test]
 fn test_vibrator_actuator() {
-    use hannibomb::platform::binder::{get_vibrator_capabilities, pulse_vibrator, silence_vibrator};
+    use hannibomb::platform::binder::{
+        get_vibrator_capabilities, pulse_vibrator, silence_vibrator,
+    };
 
     let caps = get_vibrator_capabilities();
     assert!(caps.is_ok());

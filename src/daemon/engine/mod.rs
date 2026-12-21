@@ -50,6 +50,7 @@ pub struct Daemon {
     pub(crate) applied_refresh_rate: Option<u32>,
     pub(crate) cached_whitelist: HashSet<String>,
     pub(crate) status_cache: SystemStatusCache,
+    pub(crate) power_policy: crate::daemon::pipeline::power::PowerPolicyController,
     pub(crate) vendor_lock: crate::platform::vendor::VendorLock,
     pub(crate) last_fps_config: Option<String>,
     pub(crate) pid_tracker: Option<crate::core::pid::PidTracker>,
@@ -198,6 +199,7 @@ impl Daemon {
 
         let shared_settings = Arc::new(RwLock::new(cfg.settings));
         let shared_gamelist = Arc::new(RwLock::new(Arc::new(cfg.gamelist)));
+        crate::daemon::pipeline::compat::initialize_compat_files();
 
         Ok(Self {
             log_debounce_ms,
@@ -220,6 +222,7 @@ impl Daemon {
             cached_whitelist,
             tick_count: 0,
             status_cache,
+            power_policy: crate::daemon::pipeline::power::PowerPolicyController::load(),
             vendor_lock: crate::platform::vendor::VendorLock::new(),
             last_fps_config: None,
             pid_tracker: None,
@@ -645,7 +648,9 @@ impl Daemon {
 
     fn publish_telemetry(&mut self) {
         let game_session = self.is_in_game_session();
-        let (screen_awake, battery_saver) = self.status_cache.power_state();
+        let (screen_awake, android_battery_saver) = self.status_cache.power_state();
+        let battery_saver =
+            !game_session && self.power_policy.powersave_requested(android_battery_saver);
         self.last.screen_awake = Some(screen_awake);
         self.last.battery_saver = Some(battery_saver);
 

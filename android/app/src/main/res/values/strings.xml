@@ -75,7 +75,7 @@
     <string name="games_native_fps_cap_unavailable">Requires Android 14 or later.</string>
     <string name="games_native_fps_cap_off">Off</string>
     <string name="games_profile_mode">Profile Mode</string>
-    <string name="games_profile_mode_desc">Select optimization &amp; power preset for this game</string>
+    <string name="games_profile_mode_desc">Games always use Performance. Android Battery Saver is suspended until the game exits.</string>
     <string name="games_dnd">Auto Do Not Disturb</string>
     <string name="games_auto_record">Auto Record Benchmark</string>
     <string name="games_actuators_section">Hardware &amp; OS Actuators</string>
@@ -834,9 +834,6 @@
     <string name="discord_info_oauth_desc">Signed in through Discord Social OAuth PKCE stored locally on your device.</string>
     <string name="discord_info_privacy_title">100% Local, Zero Cookie Theft</string>
     <string name="discord_info_privacy_desc">No data is harvested or sent to any external server; everything lives locally on your phone. If anyone claims this steals cookies or accounts, tell them to read the open-source code themselves.</string>
-    <string name="config_sec_power_policy">Power policy</string>
-    <string name="config_respect_battery_saver">Respect Android Battery Saver</string>
-    <string name="config_respect_battery_saver_desc">When enabled, Battery Saver can temporarily switch the daemon to Power Save. When disabled, your selected profile stays active.</string>
     <string name="config_color_display_title">Color Display</string>
     <string name="config_color_display_enable">Enable color enhancement</string>
     <string name="config_color_display_enable_desc">Adjust SurfaceFlinger color intensity now and after reboot.</string>
@@ -845,4 +842,47 @@
     <string name="config_color_display_saved">Color display setting applied.</string>
     <string name="config_color_display_save_failed">Could not save color display setting.</string>
     <string name="config_color_display_apply_failed">Saved, but SurfaceFlinger did not accept the setting.</string>
+
+    <!-- Integrated single-module charging controls -->
+    <string name="battery_engine_title">Battery &amp; Charging</string>
+    <string name="battery_engine_subtitle">Charging controls built into HanniBomb</string>
+    <string name="battery_engine_info_title">HanniBomb Battery Engine</string>
+    <string name="battery_engine_info_desc">Auto-Cut, Bypass Charging, and Charging Speed Control run inside the HanniBomb module. No separate charging module is required.</string>
+    <string name="battery_engine_status_title">ENGINE &amp; HARDWARE STATUS</string>
+    <string name="battery_engine_installed">Internal engine</string>
+    <string name="battery_engine_installed_desc">Charging controller bundled with this HanniBomb module</string>
+    <string name="battery_engine_not_installed">Not installed</string>
+    <string name="battery_engine_stopped">Stopped</string>
+    <string name="battery_engine_running">Running</string>
+    <string name="battery_engine_current_engine">Charging current support</string>
+    <string name="battery_engine_current_engine_desc">Optional kernel current-control component</string>
+    <string name="battery_engine_nodes">Current nodes</string>
+    <string name="battery_engine_nodes_desc">Discovered writable battery-side current nodes</string>
+    <string name="battery_engine_available">Available</string>
+    <string name="battery_engine_unavailable">Unavailable</string>
+    <string name="battery_engine_not_applicable">Not available</string>
+    <string name="battery_engine_detected">Detected</string>
+    <string name="battery_engine_pending">Waiting for charger / scan</string>
+    <string name="battery_engine_autocut_section">AUTOMATIC CHARGE CUTOFF</string>
+    <string name="battery_engine_autocut">Auto-Cut Charging</string>
+    <string name="battery_engine_autocut_desc">Stop charging at the selected battery level and resume at the lower threshold.</string>
+    <string name="battery_engine_cutoff">Stop charging at</string>
+    <string name="battery_engine_cutoff_desc">Battery percentage that triggers charge cutoff.</string>
+    <string name="battery_engine_resume">Resume charging at</string>
+    <string name="battery_engine_resume_desc">Charging resumes when the battery reaches this percentage.</string>
+    <string name="battery_engine_current_section">CHARGING SPEED CONTROL</string>
+    <string name="battery_engine_current_control">Enable Charging Speed Control</string>
+    <string name="battery_engine_current_control_desc">Enable the embedded current controller. The limit is a ceiling, not a fast-charge guarantee.</string>
+    <string name="battery_engine_current_limit">Maximum charging current</string>
+    <string name="battery_engine_current_limit_desc">Limit battery-side charging current. Supported nodes and units are detected by the engine.</string>
+    <string name="battery_engine_bypass">Bypass Charging</string>
+    <string name="battery_engine_bypass_desc">Use the embedded bypass strategy. Auto-Cut is paused while bypass is active.</string>
+    <string name="battery_engine_mode">Mode</string>
+    <string name="battery_engine_bypass_section">BYPASS THRESHOLD</string>
+    <string name="battery_engine_bypass_level">Activate bypass at</string>
+    <string name="battery_engine_bypass_level_desc">Battery percentage for the selected bypass strategy.</string>
+
+    <string name="battery_engine_bypass_strategy">Bypass strategy</string>
+    <string name="battery_engine_bypass_strategy_desc">SIM limits battery current; AUTO prefers detected hardware bypass and falls back to SIM; OPLUS uses the vendor bypass interface.</string>
+
 </resources>

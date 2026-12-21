@@ -124,34 +124,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hannibomb"
-version = "2.3.0"
-dependencies = [
- "anyhow",
- "clap",
- "criterion",
- "dhat",
- "kala-ebpf",
- "libc",
- "loom",
- "memchr",
- "nix",
- "notify",
- "rsbinder",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "time",
- "tokio",
- "tokio-test",
- "toml",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -569,6 +541,34 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "zerocopy",
+]
+
+[[package]]
+name = "hannibomb"
+version = "2.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "criterion",
+ "dhat",
+ "kala-ebpf",
+ "libc",
+ "loom",
+ "memchr",
+ "nix",
+ "notify",
+ "rsbinder",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-test",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

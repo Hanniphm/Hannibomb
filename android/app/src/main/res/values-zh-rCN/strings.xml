@@ -64,7 +64,7 @@
     <string name="games_installedapplications">已安装的应用</string>
     <string name="games_target_fps">目标帧率</string>
     <string name="games_profile_mode">性能模式</string>
-    <string name="games_profile_mode_desc">为此游戏选择性能与功耗预设</string>
+    <string name="games_profile_mode_desc">游戏运行时始终使用性能模式。Android 省电模式将在游戏结束前暂停。</string>
     <string name="games_dnd">自动勿扰</string>
     <string name="games_auto_record">自动记录性能测试</string>
     <string name="games_actuators_section">硬件与系统控制</string>

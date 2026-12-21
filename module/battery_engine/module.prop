@@ -1,0 +1,6 @@
+id=hannibomb_battery_engine
+name=HanniBomb Embedded Battery Engine
+version=embedded
+versionCode=1
+author=hanni_phmm, QSC-Battery contributors
+description=Internal charging engine embedded in HanniBomb. Not a standalone module.

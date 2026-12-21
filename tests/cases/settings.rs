@@ -62,7 +62,6 @@ fn walt_and_ceiling_configs_parse_defaults_and_overrides() {
     assert_eq!(ceiling_custom.low_freq_big_khz, None);
 }
 
-
 #[test]
 fn universal_scheduler_is_enabled_by_default_and_can_be_disabled() {
     let default: UniversalSchedulerConfig = toml::from_str("").unwrap();

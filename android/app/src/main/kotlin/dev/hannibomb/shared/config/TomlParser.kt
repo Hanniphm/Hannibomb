@@ -8,7 +8,6 @@ object TomlParser {
         var daemonLogLevel = "info"
         var daemonCheckIntervalMs = 2000L
         var daemonDefaultMode = "balance"
-        var daemonRespectBatterySaver = false
 
         var cpuDefaultGovernor = "schedutil"
 
@@ -81,7 +80,6 @@ object TomlParser {
                         "log_level" -> daemonLogLevel = parseStringValue(value)
                         "check_interval_ms" -> daemonCheckIntervalMs = value.toLongOrNull() ?: 2000L
                         "default_mode" -> daemonDefaultMode = parseStringValue(value)
-                        "respect_battery_saver" -> daemonRespectBatterySaver = value.toBooleanStrictOrNull() ?: false
                     }
                 }
 
@@ -160,7 +158,7 @@ object TomlParser {
         commitCurrentMode()
 
         return Settings(
-            daemon = DaemonConfig(daemonLogLevel, daemonCheckIntervalMs, daemonDefaultMode, daemonRespectBatterySaver),
+            daemon = DaemonConfig(daemonLogLevel, daemonCheckIntervalMs, daemonDefaultMode),
             cpu = CpuConfig(cpuDefaultGovernor),
             dnd = DndConfig(dndDefaultEnable),
             window = WindowConfig(windowAutoRotation),
@@ -180,7 +178,6 @@ object TomlParser {
             append("log_level = \"").append(settings.daemon.logLevel).append("\"\n")
             append("check_interval_ms = ").append(settings.daemon.checkIntervalMs).append("\n")
             append("default_mode = \"").append(settings.daemon.defaultMode).append("\"\n")
-            append("respect_battery_saver = ").append(settings.daemon.respectBatterySaver).append("\n\n")
 
             append("[cpu]\n")
             append("default_governor = \"").append(settings.cpu.defaultGovernor).append("\"\n\n")

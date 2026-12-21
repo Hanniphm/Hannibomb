@@ -41,6 +41,22 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
+// Internal charging engine telemetry used by the Configuration screen.
+data class BatteryEngineStatus(
+    val engineInstalled: Boolean = false,
+    val engineRunning: Boolean = false,
+    val currentAvailable: Boolean = false,
+    val currentNodesDetected: Boolean = false,
+    val autoCutEnabled: Boolean = false,
+    val cutoffLevel: Int = 85,
+    val resumeLevel: Int = 80,
+    val currentControlEnabled: Boolean = false,
+    val bypassEnabled: Boolean = false,
+    val bypassLevel: Int = 85,
+    val bypassMode: String = "sim",
+    val currentLimitMa: Int = 1500,
+)
+
 data class AppInfoItem(
     val packageName: String,
     val label: String,
@@ -149,6 +165,11 @@ class UiViewModel(
 
     private val _supportedRefreshRates = MutableStateFlow<List<Int>>(emptyList())
     val supportedRefreshRates: StateFlow<List<Int>> = _supportedRefreshRates.asStateFlow()
+
+    private val _batteryEngineStatus = MutableStateFlow(BatteryEngineStatus())
+    val batteryEngineStatus: StateFlow<BatteryEngineStatus> = _batteryEngineStatus.asStateFlow()
+    private val _batteryEngineEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val batteryEngineEvents: SharedFlow<String> = _batteryEngineEvents.asSharedFlow()
 
     private val _installedApps = MutableStateFlow<List<AppInfoItem>>(emptyList())
     val installedApps: StateFlow<List<AppInfoItem>> = _installedApps.asStateFlow()
@@ -599,6 +620,73 @@ class UiViewModel(
                 )
             if (rawProfile.isNotEmpty()) _currentProfile.value = rawProfile.lowercase()
         }
+    }
+
+    fun refreshBatteryEngineStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshBatteryEngineStatusSync()
+        }
+    }
+
+    private fun refreshBatteryEngineStatusSync() {
+        val output = runCatching {
+            RootShell.runWithStderr("sh '${ConfigPaths.BATTERY_CONTROL_SCRIPT}' probe")
+        }.getOrDefault("")
+        val fields = output.lineSequence().mapNotNull { line ->
+            val index = line.indexOf('=')
+            if (index <= 0) null else line.substring(0, index).trim() to line.substring(index + 1).trim()
+        }.toMap()
+        fun flag(key: String) = fields[key] == "1"
+        fun number(key: String, fallback: Int) = fields[key]?.toIntOrNull() ?: fallback
+
+        _batteryEngineStatus.value = BatteryEngineStatus(
+            engineInstalled = flag("engine_installed"),
+            engineRunning = flag("engine_enabled"),
+            currentAvailable = flag("current_available"),
+            currentNodesDetected = flag("current_nodes_detected"),
+            autoCutEnabled = flag("auto_cut_enabled"),
+            cutoffLevel = number("cutoff_level", 85).coerceIn(50, 100),
+            resumeLevel = number("resume_level", 80).coerceIn(1, 99),
+            currentControlEnabled = flag("current_control_enabled"),
+            bypassEnabled = flag("bypass_enabled"),
+            bypassLevel = number("bypass_level", 85).coerceIn(1, 100),
+            bypassMode = fields["bypass_mode"]?.takeIf { it in setOf("sim", "auto", "oplus") } ?: "sim",
+            currentLimitMa = number("current_limit_ma", 1500).coerceIn(100, 5000),
+        )
+    }
+
+    private fun runBatteryEngineCommand(arguments: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val output = runCatching {
+                RootShell.runWithStderr("sh '${ConfigPaths.BATTERY_CONTROL_SCRIPT}' $arguments")
+            }.getOrElse { "ERROR: ${it.localizedMessage ?: "command failed"}" }
+            val message = output.lineSequence()
+                .map { it.trim() }
+                .lastOrNull { it.startsWith("OK:") || it.startsWith("ERROR:") }
+                ?: output.trim().ifEmpty { "ERROR: no response from internal battery engine" }
+            _batteryEngineEvents.emit(message)
+            refreshBatteryEngineStatusSync()
+        }
+    }
+
+    fun setBatteryAutoCut(enabled: Boolean, cutoff: Int, resume: Int) {
+        require(cutoff in 50..100 && resume in 1 until cutoff) { "Invalid auto-cut thresholds" }
+        runBatteryEngineCommand("set-autocut ${if (enabled) 1 else 0} $cutoff $resume")
+    }
+
+    fun setBatteryCurrentControl(enabled: Boolean, currentLimitMa: Int) {
+        require(currentLimitMa in 100..5000) { "Current limit must be 100–5000 mA" }
+        runBatteryEngineCommand("set-current ${if (enabled) 1 else 0} $currentLimitMa")
+    }
+
+    fun setBatteryBypass(enabled: Boolean, threshold: Int) {
+        require(threshold in 1..100) { "Bypass threshold must be 1–100%" }
+        runBatteryEngineCommand("set-bypass ${if (enabled) 1 else 0} $threshold")
+    }
+
+    fun setBatteryBypassMode(mode: String) {
+        require(mode in setOf("sim", "auto", "oplus")) { "Unsupported bypass mode" }
+        runBatteryEngineCommand("set-bypass-mode $mode")
     }
 
     fun refreshLogs() {

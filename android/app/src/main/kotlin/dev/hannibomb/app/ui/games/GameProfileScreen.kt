@@ -15,7 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.hannibomb.app.R
 import dev.hannibomb.app.data.stats.AutoRecordPrefs
 import dev.hannibomb.app.ui.components.ExpressiveList
-import dev.hannibomb.app.ui.components.ProfilePickerBottomSheet
 import dev.hannibomb.app.ui.components.rememberExpandedSheetState
 import dev.hannibomb.app.ui.games.detail.*
 import dev.hannibomb.shared.model.GameProfile
@@ -51,7 +50,6 @@ fun GameProfileScreen(
     val iconBitmap = rememberAppIcon(game.packageName)
 
     val initialGov = game.cpuGovernor
-    var selectedMode by remember(game.packageName, game.mode) { mutableStateOf(game.mode ?: "performance") }
     var selectedGov by remember(game.packageName, initialGov) { mutableStateOf(initialGov) }
     var targetFps by remember(game.packageName, game.targetFps) { mutableStateOf(game.targetFps?.toFloat() ?: 60f) }
     var fpsCap by remember(game.packageName, game.fpsCap) { mutableStateOf(game.fpsCap) }
@@ -77,12 +75,10 @@ fun GameProfileScreen(
             listOf("") + concrete
         }
 
-    var showModeSheet by remember { mutableStateOf(false) }
     var showGovSheet by remember { mutableStateOf(false) }
     var showThermalSheet by remember { mutableStateOf(false) }
     var showActionsSheet by remember { mutableStateOf(false) }
 
-    val modeSheetState = rememberExpandedSheetState()
     val govSheetState = rememberExpandedSheetState()
     val thermalSheetState = rememberExpandedSheetState()
     val actionsSheetState = rememberExpandedSheetState()
@@ -90,7 +86,6 @@ fun GameProfileScreen(
     var pendingDelete by remember { mutableStateOf(false) }
 
     fun updateAndSave(
-        mode: String = selectedMode,
         gov: String = selectedGov,
         thermal: String = selectedThermal,
         fps: Float = targetFps,
@@ -104,7 +99,6 @@ fun GameProfileScreen(
         silence: Boolean = silenceVibrator,
         freeze: Boolean = freezeRotation,
     ) {
-        selectedMode = mode
         selectedGov = gov
         selectedThermal = thermal
         targetFps = fps
@@ -125,7 +119,7 @@ fun GameProfileScreen(
                 targetFps = fps.toInt(),
                 fpsCap = cap,
                 refreshRate = if (refresh.toInt() == 0) null else refresh.toInt(),
-                mode = mode,
+                mode = "performance",
                 thermalPreset = if (thermal == "default") null else thermal,
                 wifiLock = wifi,
                 statusbarLock = statusbar,
@@ -134,15 +128,6 @@ fun GameProfileScreen(
                 silenceVibrator = silence,
                 freezeRotation = freeze,
             ),
-        )
-    }
-
-    if (showModeSheet) {
-        ProfilePickerBottomSheet(
-            selectedProfile = selectedMode,
-            onSelect = { updateAndSave(mode = it) },
-            onDismiss = { showModeSheet = false },
-            sheetState = modeSheetState,
         )
     }
 
@@ -244,10 +229,7 @@ fun GameProfileScreen(
                     ExpressiveList(count = if (thermalAvailable) 6 else 5) { index ->
                         when (index) {
                             0 -> {
-                                ProfileModeRow(
-                                    selected = selectedMode,
-                                    onClick = { showModeSheet = true },
-                                )
+                                ProfileModeRow(selected = "performance")
                             }
 
                             1 -> {

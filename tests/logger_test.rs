@@ -1,10 +1,10 @@
+use core::str;
 use hannibomb::core::logger::{
     DaemonResourceTelemetry, DiagContext, DropboxStore, DropboxTag, LogFlag, LogWriter,
     StackWriter, StateChangeLogger, WindowThrottle, filter_renderer_maps_str, format_dmesg_entry,
     get_boottime_secs,
 };
 use hannibomb::daemon::diag::{BootGuard, FlockGuard};
-use core::str;
 use std::fs;
 use tempfile::tempdir;
 
@@ -205,12 +205,18 @@ fn test_module_prop_status_update() {
     )
     .unwrap();
 
-    hannibomb::platform::module_prop::update_module_prop_at(prop_path.to_str().unwrap(), "active 🚀");
+    hannibomb::platform::module_prop::update_module_prop_at(
+        prop_path.to_str().unwrap(),
+        "active 🚀",
+    );
 
     let updated = fs::read_to_string(&prop_path).unwrap();
     assert!(updated.contains("description=Ferris, let's goo!\\nstatus: active 🚀\n"));
 
-    hannibomb::platform::module_prop::update_module_prop_at(prop_path.to_str().unwrap(), "sleep 💤");
+    hannibomb::platform::module_prop::update_module_prop_at(
+        prop_path.to_str().unwrap(),
+        "sleep 💤",
+    );
     let updated2 = fs::read_to_string(&prop_path).unwrap();
     assert!(updated2.contains("description=Ferris, let's goo!\\nstatus: sleep 💤\n"));
 }

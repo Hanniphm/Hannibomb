@@ -58,6 +58,18 @@ pub fn get_process_package(pid: i32) -> Option<String> {
     parse_package_from_cmdline(&cmdline)
 }
 
+/// Read the real UID of a process from `/proc/<pid>/status`.
+pub fn get_process_uid(pid: i32) -> Option<u32> {
+    if pid <= 0 {
+        return None;
+    }
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|line| {
+        let rest = line.strip_prefix("Uid:")?;
+        rest.split_whitespace().next()?.parse::<u32>().ok()
+    })
+}
+
 /// Parse package name from dumpsys window displays output.
 pub fn parse_focused_package_from_dumpsys(dumpsys_output: &str) -> Option<String> {
     for line in dumpsys_output.lines() {

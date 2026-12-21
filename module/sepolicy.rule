@@ -23,3 +23,27 @@ dontaudit untrusted_app proc_filesystems file { read open getattr }
 dontaudit untrusted_app_all proc_filesystems file { read open getattr }
 dontaudit untrusted_app incremental_prop file { read open getattr }
 dontaudit untrusted_app_all incremental_prop file { read open getattr }
+
+
+# HanniBomb's daemon and its integrated charging engine run as root. Grant the
+# supported root-manager domains the kernel scheduling capabilities and direct
+# sysfs access used by CPU governors, uclamp, cpusets, thermal and power nodes.
+# The Android app itself remains untrusted and can only reach HanniBomb through
+# the authenticated root IPC/service paths above.
+allow magisk self:capability { dac_override dac_read_search sys_admin sys_nice sys_resource };
+allow su self:capability { dac_override dac_read_search sys_admin sys_nice sys_resource };
+allow ksu self:capability { dac_override dac_read_search sys_admin sys_nice sys_resource };
+
+allow magisk sysfs_type:dir { getattr open read search };
+allow su sysfs_type:dir { getattr open read search };
+allow ksu sysfs_type:dir { getattr open read search };
+allow magisk sysfs_type:file { getattr open read write };
+allow su sysfs_type:file { getattr open read write };
+allow ksu sysfs_type:file { getattr open read write };
+
+allow magisk proc_type:dir { getattr open read search };
+allow su proc_type:dir { getattr open read search };
+allow ksu proc_type:dir { getattr open read search };
+allow magisk proc_type:file { getattr open read };
+allow su proc_type:file { getattr open read };
+allow ksu proc_type:file { getattr open read };

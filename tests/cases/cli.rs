@@ -1,5 +1,6 @@
 use std::fs;
 
+use clap::Parser;
 use hannibomb::cli::commands::tools::handle_config_with_paths;
 use hannibomb::cli::output::monitor::{format_monitor_dashboard, format_monitor_oneline};
 use hannibomb::cli::{Cli, Commands, ConfigAction, ProfileMode, ThermalAction};
@@ -7,7 +8,6 @@ use hannibomb::core::stats::{
     BatteryCard, BinderCard, CoreDto, CpuCard, DaemonCard, FpsStats, GpuCard, SessionCard,
     StatsSnapshot, SystemCard, ThermalCard,
 };
-use clap::Parser;
 use std::borrow::Cow;
 
 #[test]

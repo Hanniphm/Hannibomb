@@ -7,21 +7,29 @@ use std::io::Write;
 use std::path::Path;
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| anyhow!("settings path has no parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow!("settings path has no parent"))?;
     std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let temp = path.with_file_name(format!("settings.toml.profile.{}.{}.tmp", std::process::id(), nonce));
+    let temp = path.with_file_name(format!(
+        "settings.toml.profile.{}.{}.tmp",
+        std::process::id(),
+        nonce
+    ));
     let result: Result<()> = (|| {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temp)
             .with_context(|| format!("create {}", temp.display()))?;
-        file.write_all(bytes).with_context(|| format!("write {}", temp.display()))?;
-        file.sync_all().with_context(|| format!("sync {}", temp.display()))?;
+        file.write_all(bytes)
+            .with_context(|| format!("write {}", temp.display()))?;
+        file.sync_all()
+            .with_context(|| format!("sync {}", temp.display()))?;
         std::fs::rename(&temp, path).with_context(|| format!("replace {}", path.display()))?;
         Ok(())
     })();
@@ -85,7 +93,11 @@ fn set_toml_string(content: &str, section: &str, key: &str, value: &str) -> Stri
 /// the app, Quick Settings tile, and daemon from racing separate TOML writes.
 fn persist_selected_profile(mode: ProfileMode) -> Result<Option<Vec<u8>>> {
     let path = crate::core::config::settings_path();
-    let previous = if path.exists() { Some(std::fs::read(&path)?) } else { None };
+    let previous = if path.exists() {
+        Some(std::fs::read(&path)?)
+    } else {
+        None
+    };
     let content = match previous.as_deref() {
         Some(raw) => {
             let raw_text = std::str::from_utf8(raw).context("settings.toml is not UTF-8")?;
@@ -101,12 +113,30 @@ fn persist_selected_profile(mode: ProfileMode) -> Result<Option<Vec<u8>>> {
     Ok(previous)
 }
 
+fn effective_profile(
+    requested: ProfileMode,
+    game_session: bool,
+    screen_awake: bool,
+    battery_saver: bool,
+) -> ProfileMode {
+    if game_session && screen_awake {
+        ProfileMode::Performance
+    } else if !screen_awake || battery_saver {
+        ProfileMode::Powersave
+    } else {
+        requested
+    }
+}
+
 fn restore_previous_settings(previous: Option<Vec<u8>>) -> Result<()> {
     let path = crate::core::config::settings_path();
     match previous {
         Some(bytes) => atomic_write(&path, &bytes),
         None => {
-            if path.exists() { std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?; }
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("remove {}", path.display()))?;
+            }
             Ok(())
         }
     }
@@ -132,7 +162,24 @@ impl DaemonContext {
             Err(e) => return Ok(format!("ERR SET_PROFILE persist: {e:#}\n")),
         };
 
-        let r = match mode {
+        // A manual default-profile change must not temporarily override an
+        // active game or an automatic/manual Powersave policy. Store the new
+        // preference, but apply the policy-owned mode until the next transition.
+        let effective_mode = self
+            .current_state
+            .read()
+            .ok()
+            .map(|state| {
+                effective_profile(
+                    mode,
+                    state.game_session,
+                    state.screen_awake,
+                    state.battery_saver,
+                )
+            })
+            .unwrap_or(mode);
+
+        let r = match effective_mode {
             ProfileMode::Performance => crate::core::profile::apply_performance(balance_gov),
             ProfileMode::Balance => crate::core::profile::apply_balance(balance_gov),
             ProfileMode::Powersave => crate::core::profile::apply_powersave(),
@@ -143,11 +190,15 @@ impl DaemonContext {
                 if let Ok(mut m) = self.active_mode.write() {
                     *m = mode;
                 }
-                Ok(format!("OK SET_PROFILE {mode:?}\n"))
+                Ok(format!(
+                    "OK SET_PROFILE {mode:?} (active {effective_mode:?})\n"
+                ))
             }
             Err(e) => {
                 if let Err(restore_error) = restore_previous_settings(previous_settings) {
-                    return Ok(format!("ERR SET_PROFILE apply: {e:#}; rollback: {restore_error:#}\n"));
+                    return Ok(format!(
+                        "ERR SET_PROFILE apply: {e:#}; rollback: {restore_error:#}\n"
+                    ));
                 }
                 Ok(format!("ERR SET_PROFILE {e:?}\n"))
             }
@@ -237,7 +288,6 @@ impl DaemonContext {
     }
 }
 
-
 #[cfg(test)]
 mod profile_persistence_tests {
     use super::set_toml_string;
@@ -268,8 +318,51 @@ keep_me = 42
 
     #[test]
     fn missing_profile_section_is_added_without_dropping_existing_content() {
-        let updated = set_toml_string("[daemon]\nlog_level = \"info\"\n", "fas", "default_mode", "fast");
+        let updated = set_toml_string(
+            "[daemon]\nlog_level = \"info\"\n",
+            "fas",
+            "default_mode",
+            "fast",
+        );
         assert!(updated.contains("[daemon]\nlog_level = \"info\""));
         assert!(updated.contains("[fas]\ndefault_mode = \"fast\""));
+    }
+}
+
+#[cfg(test)]
+mod effective_profile_tests {
+    use super::effective_profile;
+    use crate::core::profile::ProfileMode;
+
+    #[test]
+    fn game_performance_overrides_battery_saver() {
+        assert_eq!(
+            effective_profile(ProfileMode::Balance, true, true, true),
+            ProfileMode::Performance
+        );
+    }
+
+    #[test]
+    fn powersave_overrides_default_outside_games() {
+        assert_eq!(
+            effective_profile(ProfileMode::Performance, false, true, true),
+            ProfileMode::Powersave
+        );
+    }
+
+    #[test]
+    fn screen_off_stays_powersave_even_with_a_stale_game_session() {
+        assert_eq!(
+            effective_profile(ProfileMode::Performance, true, false, false),
+            ProfileMode::Powersave
+        );
+    }
+
+    #[test]
+    fn default_profile_is_used_when_no_power_override_exists() {
+        assert_eq!(
+            effective_profile(ProfileMode::Fast, false, true, false),
+            ProfileMode::Fast
+        );
     }
 }

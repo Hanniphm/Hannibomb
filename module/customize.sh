@@ -238,10 +238,20 @@ setup_symlinks() {
 set_permissions_and_sepolicy() {
   set_perm_recursive "$MODPATH" 0 0 0755 0644
   set_perm "$MODPATH/service.sh" 0 0 0755
+  [ -f "$MODPATH/bin/battery_control.sh" ] && set_perm "$MODPATH/bin/battery_control.sh" 0 0 0755
+  [ -f "$MODPATH/battery_engine/service.sh" ] && set_perm "$MODPATH/battery_engine/service.sh" 0 0 0755
+  [ -f "$MODPATH/battery_engine/uninstall.sh" ] && set_perm "$MODPATH/battery_engine/uninstall.sh" 0 0 0755
+  [ -d "$MODPATH/battery_engine/bin" ] && set_perm_recursive "$MODPATH/battery_engine/bin" 0 0 0755 0644
+  [ -d "$MODPATH/battery_engine/bin" ] && find "$MODPATH/battery_engine/bin" -maxdepth 1 -type f -name '*.sh' -exec chmod 0755 {} \; 2>/dev/null || true
+  [ -d "$MODPATH/battery_engine/bin/lib" ] && find "$MODPATH/battery_engine/bin/lib" -type f -name '*.sh' -exec chmod 0644 {} \; 2>/dev/null || true
+  [ -d "$MODPATH/battery_engine/config" ] && set_perm_recursive "$MODPATH/battery_engine/config" 0 0 0755 0644
   set_perm "$MODPATH/system/bin/hannibomb" 0 0 0755
   [ "$HAS_CLI" = true ] && set_perm "$MODPATH/system/bin/hannibombctl" 0 0 0755
   [ -f "$MODPATH/action.sh" ] && set_perm "$MODPATH/action.sh" 0 0 0755
   [ -f "$MODPATH/uninstall.sh" ] && set_perm "$MODPATH/uninstall.sh" 0 0 0755
+  mkdir -p "$MODULE_CONFIG" "$LOG_DIR"
+  chown 0:0 "$MODULE_CONFIG" "$LOG_DIR" 2>/dev/null || true
+  chmod 0755 "$MODULE_CONFIG" "$LOG_DIR" 2>/dev/null || true
 
   local rule_file="$MODPATH/sepolicy.rule"
   if [ -f "$rule_file" ]; then
@@ -259,6 +269,98 @@ set_permissions_and_sepolicy() {
       /data/adb/magisk/magiskpolicy --live --apply "$rule_file" >/dev/null 2>&1 || true
     fi
   fi
+}
+
+# Install the battery controller as part of HanniBomb (single module only).
+setup_battery_engine() {
+  local engine_dir="$MODPATH/battery_engine"
+  local cfg_dir="/data/adb/.config/hannibomb/battery/config"
+  local data_dir="/data/adb/hannibomb/battery/data"
+  local old_qsc="/data/adb/modules/QSC_Battery"
+  local old_pid=""
+  local cfg
+
+  [ -d "$engine_dir/bin" ] || abort "! Internal battery engine payload is missing"
+  mkdir -p "$cfg_dir" "$data_dir" || abort "! Cannot create HanniBomb battery directories"
+  chmod 0755 "$cfg_dir" "$data_dir" 2>/dev/null || true
+
+  # Preserve the working QSC user configuration, but not its running state or
+  # stale lock/stop latches. The QSC module is removed after a successful copy.
+  if [ -d "$old_qsc" ]; then
+    ui_print "- Migrating charging configuration from the installed QSC module..."
+    old_pid="$(cat "$old_qsc/data/service_pid" 2>/dev/null | tr -d ' \r\n')"
+    case "$old_pid" in
+      ''|*[!0-9]*) ;;
+      *)
+        kill -TERM "$old_pid" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+          kill -0 "$old_pid" 2>/dev/null || break
+          sleep 1
+        done
+        kill -KILL "$old_pid" 2>/dev/null || true
+        ;;
+    esac
+    # Restore any old hardware bypass/charge-switch snapshots before removing
+    # the old module. The copied config can then be reapplied by HanniBomb's
+    # own service on the next boot if those options were enabled.
+    if [ -f "$old_qsc/bin/common.sh" ]; then
+      # Force the legacy engine to read its own config/data directories while
+      # restoring the hardware state it previously owned.
+      MODDIR="$old_qsc"
+      QSC_CONFIG_DIR="$old_qsc/config"
+      QSC_DATA_DIR="$old_qsc/data"
+      QSC_ASSET_DIR="$old_qsc/assets"
+      export MODDIR QSC_CONFIG_DIR QSC_DATA_DIR QSC_ASSET_DIR
+      . "$old_qsc/bin/common.sh" >/dev/null 2>&1 || true
+      type qsc_bypass_hw_off >/dev/null 2>&1 && qsc_bypass_hw_off >/dev/null 2>&1 || true
+      type qsc_bypass_oplus_off >/dev/null 2>&1 && qsc_bypass_oplus_off >/dev/null 2>&1 || true
+      if [ -f "$old_qsc/data/power_switch" ]; then
+        type qsc_restore_switches_from_list >/dev/null 2>&1 && qsc_restore_switches_from_list >/dev/null 2>&1 || true
+        type qsc_restore_mca_charge >/dev/null 2>&1 && qsc_restore_mca_charge >/dev/null 2>&1 || true
+      fi
+      unset MODDIR QSC_CONFIG_DIR QSC_DATA_DIR QSC_ASSET_DIR
+      unset BINDIR LIBDIR CONFDIR DATADIR ASSETDIR CONF POWER_CONF NOTIFY_CONF CURRENT_CONF
+    fi
+    # Copy user configuration BEFORE invoking QSC's own cleanup, so migration
+    # remains safe even if a future QSC uninstaller removes module-local config.
+    for cfg in config.conf current.json power.conf notify.conf; do
+      if [ -f "$old_qsc/config/$cfg" ] && [ ! -f "$cfg_dir/$cfg" ]; then
+        cp -p "$old_qsc/config/$cfg" "$cfg_dir/$cfg" || abort "! Failed to migrate QSC $cfg"
+      fi
+    done
+    # current.json is optional in some QSC installs where the current-control
+    # component was not selected. HanniBomb supplies its own safe default below.
+    [ -f "$cfg_dir/config.conf" ] || abort "! Charging configuration migration failed"
+    # Reuse the original idempotent cleanup for QSC's auxiliary workers and its
+    # external hot-update artifacts. No QSC app/module service remains active.
+    [ -f "$old_qsc/uninstall.sh" ] && sh "$old_qsc/uninstall.sh" >/dev/null 2>&1 || true
+  # The HanniBomb UI replaces QSC's manager-description worker; the embedded
+  # shell loop does not depend on a separate QSC native daemon.
+  MODDIR="$engine_dir" QSC_CONFIG_DIR="$cfg_dir" QSC_DATA_DIR="$data_dir" QSC_ASSET_DIR="$engine_dir/assets" \
+    sh "$engine_dir/bin/qsc.sh" config set description_enable 0 >/dev/null 2>&1 || true
+  MODDIR="$engine_dir" QSC_CONFIG_DIR="$cfg_dir" QSC_DATA_DIR="$data_dir" QSC_ASSET_DIR="$engine_dir/assets" \
+    sh "$engine_dir/bin/qsc.sh" config set native_daemon 0 >/dev/null 2>&1 || true
+    # Do not copy old data/power_switch or service locks: HanniBomb starts with
+    # a fresh worker state after the old QSC process and latches are restored.
+    touch "$old_qsc/remove" || abort "! Could not schedule old QSC module removal"
+    ui_print "- Existing QSC configuration migrated; old QSC module marked for removal on reboot."
+  fi
+
+  for cfg in config.conf current.json power.conf notify.conf; do
+    if [ ! -f "$cfg_dir/$cfg" ] && [ -f "$engine_dir/config/$cfg" ]; then
+      cp -p "$engine_dir/config/$cfg" "$cfg_dir/$cfg" || abort "! Failed to install default battery config: $cfg"
+    fi
+  done
+  [ -f "$cfg_dir/config.conf" ] && [ -f "$cfg_dir/current.json" ] || abort "! Internal battery configuration is incomplete"
+
+  mkdir -p "$MODPATH/bin"
+  chmod 0755 "$MODPATH/bin/battery_control.sh" "$engine_dir/service.sh" "$engine_dir/uninstall.sh" 2>/dev/null || true
+  find "$engine_dir/bin" -type f -name '*.sh' -exec chmod 0755 {} \; 2>/dev/null || true
+  find "$engine_dir/bin/lib" -type f -name '*.sh' -exec chmod 0644 {} \; 2>/dev/null || true
+  chmod 0755 "$engine_dir/bin/qsc.sh" "$engine_dir/bin/qsc_switch.sh" \
+    "$engine_dir/bin/list_switch.sh" "$engine_dir/bin/list_current.sh" \
+    "$engine_dir/bin/detect_device.sh" "$engine_dir/bin/qsc_status.sh" 2>/dev/null || true
+  ui_print "- HanniBomb internal Auto-Cut / Bypass / Charging Speed Control installed."
 }
 
 # Main Installer Entry Point
@@ -280,6 +382,7 @@ migrate_legacy_auriya
 install_manager_app
 migrate_legacy_manager_data
 setup_configs
+setup_battery_engine
 setup_symlinks
 set_permissions_and_sepolicy
 rm -rf "$MODPATH/libs"

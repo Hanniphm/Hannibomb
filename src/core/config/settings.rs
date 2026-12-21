@@ -90,11 +90,6 @@ pub struct DaemonConfig {
 
     #[serde(default = "default_mode")]
     pub default_mode: String,
-
-    /// When true, Android Battery Saver may temporarily force Powersave.
-    /// False keeps the user-selected profile authoritative.
-    #[serde(default)]
-    pub respect_battery_saver: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -224,7 +219,6 @@ impl Default for WaltConfig {
     }
 }
 
-
 /// Generic cross-vendor scheduler tuning (schedutil/uclamp/schedtune).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct UniversalSchedulerConfig {
@@ -238,7 +232,9 @@ fn default_universal_sched_enabled() -> bool {
 
 impl Default for UniversalSchedulerConfig {
     fn default() -> Self {
-        Self { enabled: default_universal_sched_enabled() }
+        Self {
+            enabled: default_universal_sched_enabled(),
+        }
     }
 }
 

@@ -75,8 +75,7 @@ fn candidate_paths(cpu_root: &Path, extra_paths: &[PathBuf]) -> Vec<PathBuf> {
                 continue;
             }
 
-            let governor = fs::read_to_string(policy.join("scaling_governor"))
-                .unwrap_or_default();
+            let governor = fs::read_to_string(policy.join("scaling_governor")).unwrap_or_default();
             if governor.trim() != "schedutil" {
                 continue;
             }
@@ -115,7 +114,11 @@ fn live_paths() -> Vec<PathBuf> {
     candidate_paths(Path::new(CPUFREQ_ROOT), &extra)
 }
 
-fn mode_value(path: &Path, mode: SchedulerProfileMode, stock_value: Option<&str>) -> Option<String> {
+fn mode_value(
+    path: &Path,
+    mode: SchedulerProfileMode,
+    stock_value: Option<&str>,
+) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let value = match name {
         "up_rate_limit_us" => match mode {
@@ -183,7 +186,10 @@ fn allowed_backup_path(path: &str) -> bool {
         if let Some((policy_id, suffix)) = rest.split_once('/') {
             return !policy_id.is_empty()
                 && policy_id.chars().all(|ch| ch.is_ascii_digit())
-                && matches!(suffix, "schedutil/up_rate_limit_us" | "schedutil/down_rate_limit_us");
+                && matches!(
+                    suffix,
+                    "schedutil/up_rate_limit_us" | "schedutil/down_rate_limit_us"
+                );
         }
     }
 
@@ -200,7 +206,8 @@ fn load_backup(path: &Path) -> Result<Option<StockBackup>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = fs::read(path).with_context(|| format!("read scheduler backup {}", path.display()))?;
+    let raw =
+        fs::read(path).with_context(|| format!("read scheduler backup {}", path.display()))?;
     let backup: StockBackup = serde_json::from_slice(&raw)
         .with_context(|| format!("parse scheduler backup {}", path.display()))?;
     if backup.values.keys().any(|key| !allowed_backup_path(key)) {
@@ -215,7 +222,10 @@ fn save_backup(path: &Path, backup: &StockBackup) -> Result<()> {
         .ok_or_else(|| anyhow!("scheduler backup has no parent directory"))?;
     fs::create_dir_all(parent)
         .with_context(|| format!("create scheduler backup directory {}", parent.display()))?;
-    let tmp = parent.join(format!(".universal_scheduler_backup.{}.tmp", std::process::id()));
+    let tmp = parent.join(format!(
+        ".universal_scheduler_backup.{}.tmp",
+        std::process::id()
+    ));
     let encoded = serde_json::to_vec(backup)?;
     fs::write(&tmp, encoded).with_context(|| format!("write {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("publish {}", path.display()))?;
@@ -241,7 +251,9 @@ fn ensure_stock_backup(paths: &[PathBuf], backup_path: &Path) -> Result<StockBac
         }
     }
     if backup.values.is_empty() {
-        return Err(anyhow!("no scheduler stock values could be captured; refusing to tune"));
+        return Err(anyhow!(
+            "no scheduler stock values could be captured; refusing to tune"
+        ));
     }
     if previous_len != backup.values.len() || !backup_path.exists() {
         save_backup(backup_path, &backup)?;
@@ -325,7 +337,10 @@ fn restore_internal(backup_path: &Path) -> Result<usize> {
         match fs::write(path, value) {
             Ok(()) => restored += 1,
             Err(error) => {
-                warn!("Failed to restore scheduler node {}: {}", path_string, error);
+                warn!(
+                    "Failed to restore scheduler node {}: {}",
+                    path_string, error
+                );
                 failed.push(path_string.clone());
             }
         }
@@ -338,7 +353,10 @@ fn restore_internal(backup_path: &Path) -> Result<usize> {
         info!("Universal scheduler restored {} stock nodes", restored);
     } else {
         warn!("Universal scheduler restore incomplete; backup retained for retry");
-        return Err(anyhow!("failed to restore {} scheduler nodes", failed.len()));
+        return Err(anyhow!(
+            "failed to restore {} scheduler nodes",
+            failed.len()
+        ));
     }
     Ok(restored)
 }
@@ -381,7 +399,10 @@ pub fn sync_from_settings(enabled: bool) {
 pub fn restore_stock() -> Result<()> {
     let restored = restore_internal(Path::new(BACKUP_FILE))?;
     with_state(|state| state.active = false);
-    debug!("Universal scheduler stock restore completed: {} nodes", restored);
+    debug!(
+        "Universal scheduler stock restore completed: {} nodes",
+        restored
+    );
     Ok(())
 }
 
@@ -433,10 +454,18 @@ mod tests {
         let stock = StockBackup {
             values: paths
                 .iter()
-                .map(|path| (path.to_string_lossy().into_owned(), fs::read_to_string(path).unwrap().trim().to_owned()))
+                .map(|path| {
+                    (
+                        path.to_string_lossy().into_owned(),
+                        fs::read_to_string(path).unwrap().trim().to_owned(),
+                    )
+                })
                 .collect(),
         };
-        assert_eq!(apply_values(&paths, &stock, SchedulerProfileMode::Performance), 2);
+        assert_eq!(
+            apply_values(&paths, &stock, SchedulerProfileMode::Performance),
+            2
+        );
         assert_eq!(fs::read_to_string(up).unwrap().trim(), "1000");
         assert_eq!(fs::read_to_string(down).unwrap().trim(), "10000");
     }
@@ -452,7 +481,10 @@ mod tests {
 
         let paths = candidate_paths(&root, &[]);
         let empty_stock = StockBackup::default();
-        assert_eq!(apply_values(&paths, &empty_stock, SchedulerProfileMode::Performance), 0);
+        assert_eq!(
+            apply_values(&paths, &empty_stock, SchedulerProfileMode::Performance),
+            0
+        );
         assert_eq!(fs::read_to_string(up).unwrap().trim(), "3000");
     }
 
@@ -462,10 +494,22 @@ mod tests {
         let up = dir.path().join("up_rate_limit_us");
         let down = dir.path().join("down_rate_limit_us");
         let clamp = dir.path().join("cpu.uclamp.min");
-        assert_eq!(mode_value(&up, SchedulerProfileMode::Performance, None).as_deref(), Some("1000"));
-        assert_eq!(mode_value(&down, SchedulerProfileMode::Balance, None).as_deref(), Some("15000"));
-        assert_eq!(mode_value(&clamp, SchedulerProfileMode::Performance, Some("0")).as_deref(), Some("12.5"));
-        assert_eq!(mode_value(&clamp, SchedulerProfileMode::Balance, Some("7.5")).as_deref(), Some("7.5"));
+        assert_eq!(
+            mode_value(&up, SchedulerProfileMode::Performance, None).as_deref(),
+            Some("1000")
+        );
+        assert_eq!(
+            mode_value(&down, SchedulerProfileMode::Balance, None).as_deref(),
+            Some("15000")
+        );
+        assert_eq!(
+            mode_value(&clamp, SchedulerProfileMode::Performance, Some("0")).as_deref(),
+            Some("12.5")
+        );
+        assert_eq!(
+            mode_value(&clamp, SchedulerProfileMode::Balance, Some("7.5")).as_deref(),
+            Some("7.5")
+        );
         assert!(validate_value(&clamp, "100"));
         assert!(validate_value(&clamp, "12.5"));
         assert!(!validate_value(&clamp, "100.1"));
@@ -484,8 +528,12 @@ mod tests {
         put(&clamp, "0\n");
 
         let mut stock = StockBackup::default();
-        stock.values.insert(up.to_string_lossy().into_owned(), "2300".into());
-        stock.values.insert(clamp.to_string_lossy().into_owned(), "0".into());
+        stock
+            .values
+            .insert(up.to_string_lossy().into_owned(), "2300".into());
+        stock
+            .values
+            .insert(clamp.to_string_lossy().into_owned(), "0".into());
         // Exercise the backup serialization itself; path allowlisting is tested
         // separately because fixture paths are intentionally not live paths.
         fs::write(&backup, serde_json::to_vec(&stock).unwrap()).unwrap();
@@ -502,6 +550,8 @@ mod tests {
         ));
         assert!(allowed_backup_path("/dev/cpuctl/top-app/cpu.uclamp.min"));
         assert!(!allowed_backup_path("/data/local/tmp/attacker.sh"));
-        assert!(!allowed_backup_path("/sys/devices/system/cpu/cpufreq/policyx/schedutil/up_rate_limit_us"));
+        assert!(!allowed_backup_path(
+            "/sys/devices/system/cpu/cpufreq/policyx/schedutil/up_rate_limit_us"
+        ));
     }
 }

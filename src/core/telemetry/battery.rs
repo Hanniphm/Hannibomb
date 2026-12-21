@@ -137,8 +137,13 @@ pub fn temperature_c() -> Option<f32> {
     read_i32(TEMP_PATH).and_then(parse_temp_c)
 }
 
+/// Read only the battery charge percentage used by automatic power policy.
+pub fn capacity_pct() -> Option<u8> {
+    read_i32(CAPACITY_PATH).and_then(|v| u8::try_from(v.clamp(0, 100)).ok())
+}
+
 pub fn snapshot() -> BatterySnapshot {
-    let pct = read_i32(CAPACITY_PATH).and_then(|v| u8::try_from(v.clamp(0, 100)).ok());
+    let pct = capacity_pct();
     let temp_c = temperature_c();
     // current_now / voltage_now are in µA / µV.
     let current_ma = read_i32(CURRENT_NOW_PATH).map(|ua| ua / 1000);

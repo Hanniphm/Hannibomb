@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import dev.hannibomb.app.ui.components.LocalHannibombHaptics
 import dev.hannibomb.app.ui.components.SettingsMenuItem
 import dev.hannibomb.app.ui.components.expressiveItemShapeFor
@@ -44,6 +46,7 @@ private enum class ConfigSubScreen {
     NONE,
     PERFORMANCE_ENGINE,
     SYSTEM_SERVICES,
+    BATTERY_CHARGING,
     NETWORK,
     FLOATING_OVERLAY,
 }
@@ -51,9 +54,24 @@ private enum class ConfigSubScreen {
 @Composable
 fun ConfigScreen(viewModel: UiViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val batteryEngineStatus by viewModel.batteryEngineStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var activeSubScreen by remember { mutableStateOf(ConfigSubScreen.NONE) }
+
+    LaunchedEffect(activeSubScreen) {
+        if (activeSubScreen == ConfigSubScreen.BATTERY_CHARGING) {
+            while (true) {
+                viewModel.refreshBatteryEngineStatus()
+                delay(5000)
+            }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.batteryEngineEvents.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     BackHandler(enabled = activeSubScreen != ConfigSubScreen.NONE) {
         activeSubScreen = ConfigSubScreen.NONE
@@ -104,7 +122,6 @@ fun ConfigScreen(viewModel: UiViewModel) {
     var universalSchedulerEnabled by remember(settings) { mutableStateOf(settings.universalScheduler.enabled) }
     var ceilingDefault by remember(settings) { mutableStateOf(settings.ceiling.default) }
     var windowAutoRotation by remember(settings) { mutableStateOf(settings.window.autoRotation) }
-    var respectBatterySaver by remember(settings) { mutableStateOf(settings.daemon.respectBatterySaver) }
 
     val defaultModes =
         remember {
@@ -193,6 +210,7 @@ fun ConfigScreen(viewModel: UiViewModel) {
                         ConfigSubScreen.NONE -> dev.hannibomb.app.R.string.config_title
                         ConfigSubScreen.PERFORMANCE_ENGINE -> dev.hannibomb.app.R.string.config_performance_engine
                         ConfigSubScreen.SYSTEM_SERVICES -> dev.hannibomb.app.R.string.config_system_services
+                        ConfigSubScreen.BATTERY_CHARGING -> dev.hannibomb.app.R.string.battery_engine_title
                         ConfigSubScreen.NETWORK -> dev.hannibomb.app.R.string.config_network
                         ConfigSubScreen.FLOATING_OVERLAY -> dev.hannibomb.app.R.string.config_floating_overlay
                     }
@@ -201,6 +219,7 @@ fun ConfigScreen(viewModel: UiViewModel) {
                         ConfigSubScreen.NONE -> dev.hannibomb.app.R.string.config_subtitle
                         ConfigSubScreen.PERFORMANCE_ENGINE -> dev.hannibomb.app.R.string.config_performance_engine_sub
                         ConfigSubScreen.SYSTEM_SERVICES -> dev.hannibomb.app.R.string.config_system_services_sub
+                        ConfigSubScreen.BATTERY_CHARGING -> dev.hannibomb.app.R.string.battery_engine_subtitle
                         ConfigSubScreen.NETWORK -> dev.hannibomb.app.R.string.config_network_sub
                         ConfigSubScreen.FLOATING_OVERLAY -> dev.hannibomb.app.R.string.config_floating_overlay_sub
                     }
@@ -301,7 +320,7 @@ fun ConfigScreen(viewModel: UiViewModel) {
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    val total = 4
+                                    val total = 5
 
                                     SettingsMenuItem(
                                         icon = Icons.Outlined.AutoGraph,
@@ -343,11 +362,19 @@ fun ConfigScreen(viewModel: UiViewModel) {
                                     )
 
                                     SettingsMenuItem(
+                                        icon = Icons.Outlined.BatteryFull,
+                                        title = androidx.compose.ui.res.stringResource(dev.hannibomb.app.R.string.battery_engine_title),
+                                        subtitle = androidx.compose.ui.res.stringResource(dev.hannibomb.app.R.string.battery_engine_subtitle),
+                                        onClick = { activeSubScreen = ConfigSubScreen.BATTERY_CHARGING },
+                                        shape = expressiveItemShapeFor(2, total),
+                                    )
+
+                                    SettingsMenuItem(
                                         icon = Icons.Outlined.NetworkCheck,
                                         title = androidx.compose.ui.res.stringResource(dev.hannibomb.app.R.string.config_network),
                                         subtitle = androidx.compose.ui.res.stringResource(dev.hannibomb.app.R.string.config_network_sub),
                                         onClick = { activeSubScreen = ConfigSubScreen.NETWORK },
-                                        shape = expressiveItemShapeFor(2, total),
+                                        shape = expressiveItemShapeFor(3, total),
                                     )
 
                                     SettingsMenuItem(
@@ -359,7 +386,7 @@ fun ConfigScreen(viewModel: UiViewModel) {
                                             androidx.compose.ui.res
                                                 .stringResource(dev.hannibomb.app.R.string.config_floating_overlay_sub),
                                         onClick = { activeSubScreen = ConfigSubScreen.FLOATING_OVERLAY },
-                                        shape = expressiveItemShapeFor(3, total),
+                                        shape = expressiveItemShapeFor(4, total),
                                     )
                                 }
                             }
@@ -515,18 +542,22 @@ fun ConfigScreen(viewModel: UiViewModel) {
                                     val updated = settings.copy(window = settings.window.copy(autoRotation = autoRot))
                                     persistChanges(updated)
                                 },
-                                respectBatterySaver = respectBatterySaver,
-                                onRespectBatterySaverChange = { enabled ->
-                                    respectBatterySaver = enabled
-                                    val updated = settings.copy(
-                                        daemon = settings.daemon.copy(respectBatterySaver = enabled),
-                                    )
-                                    persistChanges(updated)
-                                },
                             )
                             item(key = "color_display_settings", contentType = "color_display") {
                                 ColorDisplaySettingsCard()
                             }
+                        }
+
+                        ConfigSubScreen.BATTERY_CHARGING -> {
+                            batteryChargingConfigPane(
+                                status = batteryEngineStatus,
+                                onAutoCutChange = viewModel::setBatteryAutoCut,
+                                onCurrentControlChange = viewModel::setBatteryCurrentControl,
+                                onCurrentLimitChange = { viewModel.setBatteryCurrentControl(true, it) },
+                                onBypassChange = viewModel::setBatteryBypass,
+                                onBypassLevelChange = { viewModel.setBatteryBypass(true, it) },
+                                onBypassModeChange = viewModel::setBatteryBypassMode,
+                            )
                         }
 
                         ConfigSubScreen.NETWORK -> {

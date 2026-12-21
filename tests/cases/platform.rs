@@ -125,7 +125,9 @@ fn test_thermal_hal_state_aggregation() {
 
 #[test]
 fn test_memtrack_and_adpf_host_contract() {
-    use hannibomb::platform::binder::{GpuMemoryUsage, PowerHintSession, SessionHint, WorkDuration};
+    use hannibomb::platform::binder::{
+        GpuMemoryUsage, PowerHintSession, SessionHint, WorkDuration,
+    };
 
     let usage = GpuMemoryUsage {
         gl_bytes: 64 * 1024 * 1024,

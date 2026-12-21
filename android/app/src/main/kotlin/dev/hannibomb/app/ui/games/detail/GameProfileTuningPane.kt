@@ -43,10 +43,7 @@ fun SectionLabel(label: String) {
 }
 
 @Composable
-fun ProfileModeRow(
-    selected: String,
-    onClick: () -> Unit,
-) {
+fun ProfileModeRow(selected: String) {
     val displayMode =
         when (selected.lowercase()) {
             "fas", "fast" -> "FAS"
@@ -80,7 +77,6 @@ fun ProfileModeRow(
             )
         }
         Surface(
-            onClick = onClick,
             shape = RoundedCornerShape(HannibombTokens.rounding.full),
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
@@ -94,12 +90,6 @@ fun ProfileModeRow(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Icon(
-                    imageVector = Icons.Filled.ArrowDropDown,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
                 )
             }
         }

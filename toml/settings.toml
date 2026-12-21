@@ -2,7 +2,6 @@
 log_level = "info"
 check_interval_ms = 2000
 default_mode = "balance"
-respect_battery_saver = false
 
 [cpu]
 default_governor = "schedutil"

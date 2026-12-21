@@ -129,10 +129,7 @@ impl Daemon {
         let active_default = self.default_mode();
         // FAS tuning follows the configured game profile.
         let target_mode = if is_game {
-            game_cfg
-                .and_then(|cfg| cfg.mode.as_deref())
-                .and_then(|mode| mode.parse::<ProfileMode>().ok())
-                .unwrap_or(ProfileMode::Performance)
+            ProfileMode::Performance
         } else {
             active_default
         };

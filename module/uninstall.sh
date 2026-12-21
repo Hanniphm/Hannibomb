@@ -30,12 +30,26 @@ uninstall_app() {
 }
 
 cleanup_module_data() {
+  ui_status "Restoring internal battery charging state..."
+  if [ -f /data/adb/modules/hannibomb/battery_engine/uninstall.sh ]; then
+    HANNIBOMB_BATTERY_ENGINE_DIR="/data/adb/modules/hannibomb/battery_engine" \
+    HANNIBOMB_MODULE_DIR="/data/adb/modules/hannibomb" \
+    HANNIBOMB_BATTERY_CONFIG_DIR="/data/adb/.config/hannibomb/battery/config" \
+    HANNIBOMB_BATTERY_DATA_DIR="/data/adb/hannibomb/battery/data" \
+      sh /data/adb/modules/hannibomb/battery_engine/uninstall.sh >/dev/null 2>&1 || true
+  fi
   ui_status "Cleaning up socket, configs, and telemetry logs..."
   # Restore the neutral SurfaceFlinger saturation before removing config.
   service call SurfaceFlinger 1022 f 1.0 >/dev/null 2>&1 || true
   rm -f /dev/socket/hannibomb.sock
   rm -rf /data/adb/.config/hannibomb
   rm -rf /data/adb/hannibomb
+  if [ ! -d /data/adb/modules/encore ] || [ -f /data/adb/modules/encore/disable ] || [ -f /data/adb/modules/encore/remove ]; then
+    mkdir -p /data/adb/.config/encore
+    printf '0\n' > /data/adb/.config/encore/current_profile 2>/dev/null || true
+    printf 'NULL 0 0\n' > /data/adb/.config/encore/gameinfo 2>/dev/null || true
+    chmod 0644 /data/adb/.config/encore/current_profile /data/adb/.config/encore/gameinfo 2>/dev/null || true
+  fi
 
   # Clean symlinks
   rm -f /data/adb/ksu/bin/hannibomb \

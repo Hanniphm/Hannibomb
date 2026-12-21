@@ -64,7 +64,7 @@
     <string name="games_installedapplications">Installed applications</string>
     <string name="games_target_fps">Target FPS</string>
     <string name="games_profile_mode">Profile Mode</string>
-    <string name="games_profile_mode_desc">Select optimization &amp; power preset for this game</string>
+    <string name="games_profile_mode_desc">ゲーム中は常にパフォーマンスモードを使用します。Android のバッテリーセーバーはゲーム終了まで一時停止されます。</string>
     <string name="games_dnd">Auto Do Not Disturb</string>
     <string name="games_auto_record">Auto Record Benchmark</string>
     <string name="games_actuators_section">Hardware &amp; OS Actuators</string>

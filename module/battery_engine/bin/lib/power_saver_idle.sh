@@ -1,0 +1,367 @@
+#!/system/bin/sh
+# 省电：等待 / 休眠（native + XP 边沿拆到 sibling）
+
+. "$LIBDIR/power_saver_native.sh"
+. "$LIBDIR/power_saver_xp_edge.sh"
+
+# 简介开时：qscd 与 viewer 边沿竞速。
+# 返回：0=viewer 打断或 native 成功；1=无法竞速（调用方走可打断短片，勿整段盲等）；其它=native 失败码
+qsc_ps_wait_race_viewer() {
+	local secs="$1" floor="${2:-3}" vf=/data/system/qsc_xp_viewer
+	local qpid ipid rc=0
+	case "$secs" in ""|*[!0-9]*) secs=30 ;; esac
+	[ "$secs" -lt 1 ] 2>/dev/null && secs=1
+	# CI / 非 Android：无 /data/system 则不竞速
+	[ -d /data/system ] || return 1
+	qsc_ps_xp_viewer_pending && return 0
+	if ! command -v inotifywait >/dev/null 2>&1; then
+		return 1
+	fi
+	# 占位，否则 consume 后文件消失，inotify 挂不上；0666 供 XP append
+	if type qsc_xp_ensure_bus >/dev/null 2>&1; then
+		qsc_xp_ensure_bus "$vf" || return 1
+	elif [ ! -e "$vf" ]; then
+		: >"$vf" 2>/dev/null || return 1
+		chmod 0666 "$vf" 2>/dev/null || true
+	else
+		chmod 0666 "$vf" 2>/dev/null || true
+	fi
+	(
+		qsc_ps_native_wait "$secs" "$floor"
+	) &
+	qpid=$!
+	(
+		inotifywait -qq -t "$secs" \
+			-e modify,attrib,close_write,create,move \
+			"$vf" 2>/dev/null || true
+		# 边沿到：立刻打断 native，勿再 sleep 1 轮询
+		kill "$qpid" 2>/dev/null || true
+	) &
+	ipid=$!
+	wait "$qpid" 2>/dev/null
+	rc=$?
+	kill "$ipid" 2>/dev/null || true
+	wait "$ipid" 2>/dev/null || true
+	# inotify 先到会杀 native（非 0）；以 pending 为准
+	if qsc_ps_xp_viewer_pending; then
+		return 0
+	fi
+	# native 正常睡满
+	[ "$rc" -eq 0 ] 2>/dev/null && return 0
+	# 被 inotify 杀掉但无 pending：当作竞速失败交还调用方，勿伪装成成功
+	return "$rc"
+}
+
+# qscd 不可用时的睡眠：武装 XP / 简介边沿 / 插拔·亮灭屏·Doze 事实均可短片打断
+# 有 XP：靠边沿（qsc_xp_plug）；无 XP 驻停：分段查插电。qscd 挂死时封顶，避免继承 DeepPark 3600。
+qsc_ps_fallback_sleep() {
+	local secs="${1:-3}" left chunk=3 _xp=0 _park=0
+	case "$secs" in ""|*[!0-9]*) secs=3 ;; esac
+	case "${QSC_PS_TIER:-}" in
+		deep_park) _park=1 ;;
+	esac
+	case "${QSC_PS_MODE:-}" in
+		deep|screen_off) _park=1 ;;
+	esac
+	[ "${QSC_PS_PARK_ACTIVE:-0}" = "1" ] && _park=1
+	# 无 qscd：有 XP 仍可靠文件醒，允许稍长；无 XP 封顶 180s
+	type qsc_fg_xp_injected >/dev/null 2>&1 && qsc_fg_xp_injected && _xp=1
+	if [ "$_park" = "1" ] && [ "$_xp" != "1" ] && [ "$secs" -gt 180 ] 2>/dev/null; then
+		secs=180
+	elif [ "$_park" = "1" ] && [ "$_xp" = "1" ] && [ "$secs" -gt 900 ] 2>/dev/null; then
+		# 有 XP 但 qscd 挂了：边沿文件可醒；封顶 15 分钟防 XP 偶发漏写
+		secs=900
+	fi
+	if qsc_ps_xp_viewer_pending; then
+		return 0
+	fi
+	if [ -f /data/system/qsc_xp_off ]; then
+		# 软关 XP：驻停仍分段查插电
+		if [ "$_park" = "1" ] && [ "$secs" -gt 60 ] 2>/dev/null; then
+			left=$secs
+			while [ "$left" -gt 0 ] 2>/dev/null; do
+				chunk=90
+				[ "$left" -lt "$chunk" ] 2>/dev/null && chunk=$left
+				sleep "$chunk"
+				left=$((left - chunk))
+				type qsc_ps_plugged >/dev/null 2>&1 && qsc_ps_plugged && return 0
+			done
+			return 0
+		fi
+		sleep "$secs"
+		return 0
+	fi
+	# 简介边沿：仅 pending/观看才短片；勿因「开了动态简介」整夜高频醒
+	_desc_wake=0
+	if type qsc_ps_xp_viewer_pending >/dev/null 2>&1 &&
+		qsc_ps_xp_viewer_pending; then
+		_desc_wake=1
+	elif type qsc_desc_viewing_active >/dev/null 2>&1 &&
+		qsc_desc_viewing_active; then
+		_desc_wake=1
+	fi
+	# 无 XP 且非驻停：整段睡（日用靠 loop 间隔）
+	if [ "$_xp" != "1" ] && [ "$_desc_wake" != "1" ] &&
+		[ ! -f /data/system/qsc_xp_arm ] && [ "$_park" != "1" ]; then
+		sleep "$secs"
+		return 0
+	fi
+	if qsc_ps_xp_wake_fresh || qsc_ps_xp_plug_fresh ||
+		qsc_ps_xp_assist_fresh || qsc_ps_xp_viewer_pending; then
+		rm -f /data/system/qsc_xp_wake 2>/dev/null || true
+		type qsc_ps_xp_consume_eval_edges >/dev/null 2>&1 &&
+			qsc_ps_xp_consume_eval_edges || true
+		return 0
+	fi
+	# 驻停无 XP：睡前查一次；有 XP 也查一次（文件漏写时的廉价兜底）
+	if [ "$_park" = "1" ] &&
+		type qsc_ps_plugged >/dev/null 2>&1 && qsc_ps_plugged; then
+		return 0
+	fi
+	left=$secs
+	while [ "$left" -gt 0 ] 2>/dev/null; do
+		chunk=30
+		# 无 XP 驻停：90s 查一次；有 XP 用较长片，主要靠 plug 文件打断
+		[ "$_park" = "1" ] && [ "$_xp" != "1" ] && chunk=90
+		[ "$_park" = "1" ] && [ "$_xp" = "1" ] && chunk=180
+		[ "$_desc_wake" = "1" ] && chunk=5
+		[ -f /data/system/qsc_xp_arm ] && [ "$chunk" -gt 15 ] 2>/dev/null && chunk=15
+		[ "$left" -lt "$chunk" ] 2>/dev/null && chunk=$left
+		sleep "$chunk"
+		left=$((left - chunk))
+		if qsc_ps_xp_wake_fresh || qsc_ps_xp_plug_fresh ||
+			qsc_ps_xp_assist_fresh || qsc_ps_xp_viewer_pending; then
+			rm -f /data/system/qsc_xp_wake 2>/dev/null || true
+			type qsc_ps_xp_consume_eval_edges >/dev/null 2>&1 &&
+				qsc_ps_xp_consume_eval_edges || true
+			return 0
+		fi
+		if [ "$_park" = "1" ] &&
+			type qsc_ps_plugged >/dev/null 2>&1 && qsc_ps_plugged; then
+			qsc_dbg "fallback_sleep：驻停检测到插电，提前结束睡眠"
+			return 0
+		fi
+	done
+}
+
+# 深度驻停中：过夜靠 qscd（已挂 plug+viewer）；勿再挂 shell inotify 竞速/短片睡
+qsc_ps_wait_parked_screen_off() {
+	type qsc_ps_screen_is_off >/dev/null 2>&1 || return 1
+	qsc_ps_screen_is_off || return 1
+	case "${QSC_PS_TIER:-}" in
+		deep_park) return 0 ;;
+	esac
+	case "${QSC_PS_MODE:-}" in
+		deep|screen_off) return 0 ;;
+	esac
+	[ "${QSC_PS_PARK_ACTIVE:-0}" = "1" ] && return 0
+	[ "${QSC_PS_DESC_POLICY:-}" = "static" ] && return 0
+	[ "${QSC_PS_DESC_FORCE_STATIC:-0}" = "1" ] && return 0
+	[ "${QSC_PS_DEEP:-0}" = "1" ] && return 0
+	return 1
+}
+
+# 是否与 viewer 竞速：仅 pending/观看/非驻停息屏时；驻停息屏纯事件睡。
+# qscd 已支持 --wake-file 时不必再挂 shell inotify。
+qsc_ps_wait_should_race_viewer() {
+	type qsc_description_enabled >/dev/null 2>&1 || return 1
+	qsc_description_enabled || return 1
+	[ "${QSC_PS_PROFILE:-balanced}" = "aggressive" ] && return 1
+	if type qsc_native_has >/dev/null 2>&1 && qsc_native_has wake-file; then
+		return 1
+	fi
+	if type qsc_ps_xp_viewer_pending >/dev/null 2>&1 &&
+		qsc_ps_xp_viewer_pending; then
+		return 0
+	fi
+	if type qsc_desc_viewing_active >/dev/null 2>&1 &&
+		qsc_desc_viewing_active; then
+		return 0
+	fi
+	qsc_ps_wait_parked_screen_off && return 1
+	return 0
+}
+
+qsc_ps_wait() {
+	local secs="${1:-30}" floor fallback_secs
+	local rc backoff now
+	floor="${QSC_PS_WAIT_FLOOR:-3}"
+	[ "$secs" -lt "$floor" ] 2>/dev/null && floor="$secs"
+	fallback_secs="${QSC_PS_WAIT_FALLBACK:-${QSC_PS_LOOP:-3}}"
+	case "$fallback_secs" in ""|*[!0-9]*) fallback_secs=3 ;;
+	esac
+	# 省电诊断：累加计划睡眠秒（实际可能被 uevent 提前叫醒）
+	case "$secs" in
+		""|*[!0-9]*) ;;
+		*)
+			QSC_PS_SLEEP_SEC_SUM=$((${QSC_PS_SLEEP_SEC_SUM:-0} + secs))
+			QSC_PS_SLEEP_COUNT=$((${QSC_PS_SLEEP_COUNT:-0} + 1))
+			;;
+	esac
+	# 睡前若已有 Doze active / 广播边沿，直接跳过长睡
+	if type qsc_ps_xp_consume_eval_edges >/dev/null 2>&1 &&
+		qsc_ps_xp_consume_eval_edges; then
+		return 0
+	fi
+	if qsc_ps_native_ready; then
+		_race=0
+		_race_rc=1
+		if qsc_ps_wait_should_race_viewer; then
+			_race=1
+		fi
+		if [ "$_race" = "1" ]; then
+			qsc_ps_wait_race_viewer "$secs" "$floor"
+			_race_rc="$?"
+		fi
+		if [ "$_race" = "1" ] && [ "$_race_rc" -eq 0 ] 2>/dev/null; then
+			if [ "$QSC_PS_WAIT_FAILURES" -gt 0 ] 2>/dev/null; then
+				qsc_log info "$(qsc_t log.daemon_recovered "mode=${QSC_PS_NATIVE_MODE:-wait}")"
+			fi
+			QSC_PS_WAIT_HELPER_OK=1
+			QSC_PS_WAIT_FAILURES=0
+			QSC_PS_WAIT_NEXT_RETRY=0
+			rm -f "$DATADIR/qscd_unusable" /data/system/qsc_xp_arm 2>/dev/null
+			qsc_log_once_clear qscd
+			type qsc_ps_xp_consume_eval_edges >/dev/null 2>&1 &&
+				qsc_ps_xp_consume_eval_edges || true
+			return 0
+		fi
+		# 无法竞速（无 inotify 等）：一律改走 native，勿盲 sleep 丢掉插拔与 enter
+		if [ "$_race" = "1" ] && [ "$_race_rc" -eq 1 ] 2>/dev/null; then
+			qsc_ps_native_wait "$secs" "$floor"
+			rc="$?"
+		elif [ "$_race" = "1" ] && [ "$_race_rc" -ne 1 ] 2>/dev/null; then
+			rc="$_race_rc"
+		else
+			qsc_ps_native_wait "$secs" "$floor"
+			rc="$?"
+		fi
+		if [ "$rc" -eq 0 ]; then
+			if [ "$QSC_PS_WAIT_FAILURES" -gt 0 ] 2>/dev/null; then
+				qsc_log info "$(qsc_t log.daemon_recovered "mode=${QSC_PS_NATIVE_MODE:-wait}")"
+			fi
+			QSC_PS_WAIT_HELPER_OK=1
+			QSC_PS_WAIT_FAILURES=0
+			QSC_PS_WAIT_NEXT_RETRY=0
+			rm -f "$DATADIR/qscd_unusable" /data/system/qsc_xp_arm 2>/dev/null
+			qsc_log_once_clear qscd
+			type qsc_ps_xp_consume_eval_edges >/dev/null 2>&1 &&
+				qsc_ps_xp_consume_eval_edges || true
+			return 0
+		fi
+		QSC_PS_WAIT_HELPER_OK=0
+		QSC_PS_WAIT_FAILURES=$((QSC_PS_WAIT_FAILURES + 1))
+		backoff=30
+		[ "$QSC_PS_WAIT_FAILURES" -gt 1 ] && backoff=60
+		[ "$QSC_PS_WAIT_FAILURES" -gt 2 ] && backoff=300
+		[ "$QSC_PS_WAIT_FAILURES" -gt 3 ] && backoff=900
+		now="${QSC_PS_NOW:-0}"
+		case "$now" in ""|*[!0-9]*) now=0 ;; esac
+		QSC_PS_WAIT_NEXT_RETRY=$((now + backoff))
+		# region agent log
+		type qsc_runtime_trace >/dev/null 2>&1 &&
+			qsc_runtime_trace "H9" "native_failure_enter" "$rc:$backoff"
+		# endregion
+		qsc_ps_mark_native_failure "$rc"
+		# region agent log
+		type qsc_runtime_trace >/dev/null 2>&1 &&
+			qsc_runtime_trace "H9" "failure_marker_exit" "$?"
+		# endregion
+		qsc_log_once qscd warn "$(qsc_t log.daemon_unavailable \
+			"mode=${QSC_PS_NATIVE_MODE:-?}" "result=$rc" "reason=$QSC_PS_NATIVE_ERROR")"
+		# region agent log
+		type qsc_runtime_trace >/dev/null 2>&1 &&
+			qsc_runtime_trace "H9" "failure_log_exit" "$?"
+		# endregion
+		qsc_ps_record_wake "守护不可用，已退回定时轮询"
+		# region agent log
+		type qsc_runtime_trace >/dev/null 2>&1 &&
+			qsc_runtime_trace "H9" "failure_wake_exit" "$?"
+		# endregion
+		# 未插电失败回退：禁止掉进 loop=3 短睡；也禁止继承 DeepPark 3600s 盲睡
+		if type qsc_ps_plugged >/dev/null 2>&1 && ! qsc_ps_plugged; then
+			_floor="${QSC_PS_IDLE:-90}"
+			case "$_floor" in ""|*[!0-9]*) _floor=90 ;; esac
+			[ "$_floor" -lt 90 ] 2>/dev/null && _floor=90
+			[ "$fallback_secs" -lt "$_floor" ] 2>/dev/null && fallback_secs="$_floor"
+			# 首次失败也拉长，避免抖成 1Hz 级
+			[ "$QSC_PS_WAIT_FAILURES" -le 1 ] 2>/dev/null &&
+				[ "$fallback_secs" -lt 120 ] 2>/dev/null &&
+				fallback_secs=120
+			# 上限 180s：qscd 挂死后靠轮询发现插电，不能再睡一小时
+			[ "$fallback_secs" -gt 180 ] 2>/dev/null && fallback_secs=180
+		fi
+	fi
+	# region agent log
+	type qsc_runtime_trace >/dev/null 2>&1 &&
+		qsc_runtime_trace "H9" "fallback_sleep_enter" "$fallback_secs"
+	# endregion
+	qsc_ps_fallback_sleep "$fallback_secs"
+	# region agent log
+	type qsc_runtime_trace >/dev/null 2>&1 &&
+		qsc_runtime_trace "H9" "fallback_sleep_exit" "$?"
+	# endregion
+}
+
+# 本轮结束后应睡多久
+# 参数: 电量 停充电量 是否插电(1/0) [温度 停充温度]
+qsc_ps_next_sleep() {
+	local level="$1" stop="$2" plugged="$3" temp="$4" temp_stop="$5" _pl _m
+	if [ "${QSC_PS_ENABLE:-1}" != "1" ]; then
+		QSC_PS_WAIT_FALLBACK="${QSC_PS_LOOP:-3}"
+		echo "${QSC_PS_LOOP:-3}"
+		return 0
+	fi
+	# 未插电优先 idle/DeepPark（即使残留 power_switch / 拔线迟滞）
+	if [ "$plugged" != "1" ]; then
+		qsc_ps_idle_secs
+		echo "$QSC_PS_IDLE_EFF"
+		return 0
+	fi
+	# 插电维持停充：按场景拉长（MCA 夜间也拉到约 90s）
+	if [ -f "$DATADIR/power_switch" ] && [ ! -f "$MODULE_OFF_FLAG" ]; then
+		if type qsc_ps_maintain_secs >/dev/null 2>&1; then
+			type qsc_ps_now >/dev/null 2>&1 && qsc_ps_now
+			qsc_ps_maintain_secs
+			_m="${QSC_PS_MAINTAIN_EFF:-${QSC_PS_MAINTAIN:-30}}"
+		else
+			_m="${QSC_PS_MAINTAIN:-30}"
+		fi
+		QSC_PS_WAIT_FALLBACK="$_m"
+		echo "$_m"
+		return 0
+	fi
+
+	# 插电且接近电量阈值 → 短间隔，保证不冲过阈值
+	case "$level$stop" in
+		""|*[!0-9]*) echo "${QSC_PS_LOOP:-3}"; return 0 ;;
+	esac
+	if [ "$stop" -le 100 ] 2>/dev/null \
+		&& [ "$((stop - level))" -le "${QSC_PS_NEAR:-3}" ] 2>/dev/null; then
+		QSC_PS_WAIT_FALLBACK="${QSC_PS_LOOP:-3}"
+		echo "${QSC_PS_LOOP:-3}"
+		return 0
+	fi
+
+	# 温度上升比电量快，接近温控阈值时同样收紧间隔
+	case "$temp$temp_stop" in
+		""|*[!0-9]*) ;;
+		*)
+			if [ "$((temp_stop - temp))" -le 3 ] 2>/dev/null; then
+				QSC_PS_WAIT_FALLBACK="${QSC_PS_LOOP:-3}"
+				echo "${QSC_PS_LOOP:-3}"
+				return 0
+			fi
+			;;
+	esac
+
+	# 插电但离阈值还远。守护支持 watch 时可以睡久些：这段的 uevent 由它
+	# 自己按阈值过滤，跨阈值与插拔仍会立刻返回，间隔只是兜底上限。
+	_pl="${QSC_PS_PLUGGED:-10}"
+	if [ "${QSC_PS_PLUGGED_NATIVE:-0}" -gt "$_pl" ] 2>/dev/null \
+		&& qsc_ps_native_ready && qsc_ps_watch_supported; then
+		_pl="$QSC_PS_PLUGGED_NATIVE"
+	fi
+	QSC_PS_WAIT_FALLBACK="${QSC_PS_PLUGGED:-10}"
+	echo "$_pl"
+}

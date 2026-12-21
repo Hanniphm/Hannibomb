@@ -122,12 +122,67 @@ setup_symlinks() {
   done
 }
 
+# Start HanniBomb's embedded charging controller. Do not run beside the retired QSC module.
+start_battery_engine() {
+  local engine_dir="$MODDIR/battery_engine"
+  local old_qsc="/data/adb/modules/QSC_Battery"
+  local old_pid=""
+  [ -f "$engine_dir/service.sh" ] || return 0
+
+  if [ -d "$old_qsc" ]; then
+    if [ -f "$old_qsc/remove" ]; then
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        [ -d "$old_qsc" ] || break
+        sleep 1
+      done
+    fi
+    if [ -d "$old_qsc" ]; then
+      old_pid="$(cat "$old_qsc/data/service_pid" 2>/dev/null | tr -d ' \r\n')"
+      log -t hannibomb "Battery engine not started: old QSC module still exists (pid=${old_pid:-unknown}); refusing dual charging controllers"
+      return 1
+    fi
+  fi
+
+  mkdir -p /data/adb/hannibomb/battery/data
+  local pid
+  pid="$(cat /data/adb/hannibomb/battery/data/service_pid 2>/dev/null | tr -d ' \r\n')"
+  case "$pid" in
+    ''|*[!0-9]*) ;;
+    *) kill -0 "$pid" 2>/dev/null && return 0 ;;
+  esac
+  log -t hannibomb "Starting embedded battery charging controller..."
+  if command -v setsid >/dev/null 2>&1; then
+    HANNIBOMB_BATTERY_ENGINE_DIR="$engine_dir" \
+    HANNIBOMB_MODULE_DIR="$MODDIR" \
+    HANNIBOMB_BATTERY_CONFIG_DIR="/data/adb/.config/hannibomb/battery/config" \
+    HANNIBOMB_BATTERY_DATA_DIR="/data/adb/hannibomb/battery/data" \
+      setsid sh "$engine_dir/service.sh" >> "$LOGDIR/battery.log" 2>&1 &
+  else
+    HANNIBOMB_BATTERY_ENGINE_DIR="$engine_dir" \
+    HANNIBOMB_MODULE_DIR="$MODDIR" \
+    HANNIBOMB_BATTERY_CONFIG_DIR="/data/adb/.config/hannibomb/battery/config" \
+    HANNIBOMB_BATTERY_DATA_DIR="/data/adb/hannibomb/battery/data" \
+      nohup sh "$engine_dir/service.sh" >> "$LOGDIR/battery.log" 2>&1 &
+  fi
+}
+
 # Main Execution Flow
 main() {
   wait_for_boot
+
+  ROOT_UID="$(id -u 2>/dev/null)"
+  if [ "$ROOT_UID" != "0" ]; then
+    log -t hannibomb "ERROR: daemon service is not running as root (uid=${ROOT_UID:-unknown})"
+    exit 1
+  fi
+  ROOT_ID="$(id 2>/dev/null)"
+  SELINUX_MODE="$(getenforce 2>/dev/null || echo unknown)"
+  log -t hannibomb "Root execution confirmed: ${ROOT_ID}; SELinux=${SELINUX_MODE}"
+
   check_removal
 
   mkdir -p "$MODULE_CONFIG" "$LOGDIR"
+  chown 0:0 "$MODULE_CONFIG" "$LOGDIR" 2>/dev/null || true
   chmod 0755 "$MODULE_CONFIG" "$LOGDIR"
 
   apply_sepolicy
@@ -141,6 +196,7 @@ main() {
   chmod 0755 "$HANNIBOMB_BIN" 2>/dev/null || true
 
   setup_symlinks
+  start_battery_engine || true
   stop_proc hannibomb
   rm -f "$SOCK"
 

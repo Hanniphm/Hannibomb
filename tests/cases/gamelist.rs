@@ -1,4 +1,6 @@
-use hannibomb::core::config::gamelist::{GameList, GameProfile, GameProfileUpdate, TargetFpsConfig};
+use hannibomb::core::config::gamelist::{
+    GameList, GameProfile, GameProfileUpdate, TargetFpsConfig,
+};
 
 #[test]
 fn test_native_fps_cap_survives_config_roundtrip() {

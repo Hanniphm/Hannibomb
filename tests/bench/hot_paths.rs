@@ -1,4 +1,6 @@
 #[cfg(not(target_os = "android"))]
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+#[cfg(not(target_os = "android"))]
 use hannibomb::core::alloc::StackAllocator;
 #[cfg(not(target_os = "android"))]
 use hannibomb::core::fas::buffer::{FrameBuffer, TargetFps};
@@ -7,15 +9,15 @@ use hannibomb::core::fps::sysfs::parse_sysfs_fps;
 #[cfg(not(target_os = "android"))]
 use hannibomb::core::logger::{DiagContext, StackWriter, filter_renderer_maps_str};
 #[cfg(not(target_os = "android"))]
-use hannibomb::core::scaling::walt::{ClusterSpec, WaltCalculator, WaltProfileMode, join_u32_space};
+use hannibomb::core::scaling::walt::{
+    ClusterSpec, WaltCalculator, WaltProfileMode, join_u32_space,
+};
 #[cfg(not(target_os = "android"))]
 use hannibomb::core::stats::fps::fps_stats_compute_in_place;
 #[cfg(not(target_os = "android"))]
 use hannibomb::core::status::SystemStatus;
 #[cfg(not(target_os = "android"))]
 use hannibomb::core::telemetry::cpu::CpuCollector;
-#[cfg(not(target_os = "android"))]
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 #[cfg(not(target_os = "android"))]
 use std::hint::black_box;
 #[cfg(not(target_os = "android"))]

@@ -7,19 +7,15 @@ use std::sync::Arc;
 /// Decide whether changing the global default governor should overwrite the
 /// live CPU governor immediately.
 ///
-/// Returns `false` in `Powersave`, when the screen is off, or when the optional
-/// Battery Saver override is active; also preserves per-game governor overrides.
+/// Returns `false` in `Powersave`, while the screen is off, or while Android
+/// Battery Saver is still transitioning; also preserves per-game overrides.
 pub fn should_apply_global_governor(
     active_mode: ProfileMode,
     screen_awake: bool,
     battery_saver: bool,
-    respect_battery_saver: bool,
     active_game_gov_override: Option<&str>,
 ) -> bool {
-    if !screen_awake
-        || (battery_saver && respect_battery_saver)
-        || active_mode == ProfileMode::Powersave
-    {
+    if !screen_awake || battery_saver || active_mode == ProfileMode::Powersave {
         return false;
     }
     !active_game_gov_override.is_some_and(|gov| !gov.is_empty())
@@ -114,7 +110,6 @@ impl DaemonContext {
                 active_mode,
                 screen_awake,
                 battery_saver,
-                new_settings.daemon.respect_battery_saver,
                 game_override.as_deref(),
             ) {
                 crate::platform::cpu::governor::set_governor_cached(&new_gov);
@@ -193,19 +188,17 @@ mod profile_governor_policy_tests {
     use crate::core::profile::ProfileMode;
 
     #[test]
-    fn battery_saver_only_blocks_governor_when_user_enables_override() {
-        assert!(should_apply_global_governor(
-            ProfileMode::Performance,
-            true,
-            true,
-            false,
-            None,
-        ));
+    fn battery_saver_blocks_global_governor_until_policy_is_restored() {
         assert!(!should_apply_global_governor(
             ProfileMode::Performance,
             true,
             true,
+            None,
+        ));
+        assert!(should_apply_global_governor(
+            ProfileMode::Performance,
             true,
+            false,
             None,
         ));
     }
@@ -216,12 +209,10 @@ mod profile_governor_policy_tests {
             ProfileMode::Powersave,
             true,
             false,
-            false,
             None,
         ));
         assert!(!should_apply_global_governor(
             ProfileMode::Performance,
-            false,
             false,
             false,
             None,

@@ -834,13 +834,7 @@ private fun ActiveRowContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            val displayMode =
-                when (app.profile.mode?.lowercase()) {
-                    "fas", "fast" -> "FAS"
-                    "balance" -> "BAL"
-                    "powersave" -> "PWR"
-                    else -> "PERF"
-                }
+            val displayMode = "PERF"
             Surface(
                 shape = RoundedCornerShape(HannibombTokens.rounding.full),
                 color = MaterialTheme.colorScheme.primaryContainer,

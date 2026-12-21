@@ -65,7 +65,7 @@
     <string name="games_installedapplications">Installed applications</string>
     <string name="games_target_fps">Target FPS</string>
     <string name="games_profile_mode">Mode Profil</string>
-    <string name="games_profile_mode_desc">Pilih preset optimasi &amp; daya untuk game ini</string>
+    <string name="games_profile_mode_desc">Game selalu memakai Performa. Android Battery Saver ditangguhkan sampai game ditutup.</string>
     <string name="games_dnd">Jangan Ganggu Otomatis</string>
     <string name="games_auto_record">Rekam Benchmark Otomatis</string>
     <string name="games_actuators_section">Aktuator Hardware &amp; OS</string>
@@ -770,4 +770,47 @@
     <string name="discord_info_oauth_desc">Login lewat Discord Social OAuth PKCE yang tersimpan lokal di perangkatmu.</string>
     <string name="discord_info_privacy_title">100% Lokal, Bukan Pencuri Cookie</string>
     <string name="discord_info_privacy_desc">Tidak ada data yang diambil atau dikirim ke server luar; semuanya disimpan lokal di handphone Anda. Kalau masih ada yang nuduh nyuri cookie atau akun, suruh saja cek langsung source code-nya.</string>
+
+    <!-- Kontrol pengisian terintegrasi dalam satu modul -->
+    <string name="battery_engine_title">Baterai &amp; Pengisian</string>
+    <string name="battery_engine_subtitle">Kontrol pengisian terintegrasi di HanniBomb</string>
+    <string name="battery_engine_info_title">Mesin Baterai HanniBomb</string>
+    <string name="battery_engine_info_desc">Auto-Cut, Bypass Charging, dan Charging Speed Control berjalan di dalam modul HanniBomb. Tidak perlu memasang modul pengisian terpisah.</string>
+    <string name="battery_engine_status_title">STATUS MESIN &amp; HARDWARE</string>
+    <string name="battery_engine_installed">Mesin internal</string>
+    <string name="battery_engine_installed_desc">Kontrol pengisian yang dibundel dalam modul HanniBomb</string>
+    <string name="battery_engine_not_installed">Tidak terpasang</string>
+    <string name="battery_engine_stopped">Berhenti</string>
+    <string name="battery_engine_running">Berjalan</string>
+    <string name="battery_engine_current_engine">Dukungan arus pengisian</string>
+    <string name="battery_engine_current_engine_desc">Komponen kontrol arus kernel opsional</string>
+    <string name="battery_engine_nodes">Node arus</string>
+    <string name="battery_engine_nodes_desc">Node arus sisi baterai yang berhasil dideteksi</string>
+    <string name="battery_engine_available">Tersedia</string>
+    <string name="battery_engine_unavailable">Tidak tersedia</string>
+    <string name="battery_engine_not_applicable">Tidak tersedia</string>
+    <string name="battery_engine_detected">Terdeteksi</string>
+    <string name="battery_engine_pending">Menunggu charger / pemindaian</string>
+    <string name="battery_engine_autocut_section">PEMUTUSAN PENGISIAN OTOMATIS</string>
+    <string name="battery_engine_autocut">Auto-Cut Charging</string>
+    <string name="battery_engine_autocut_desc">Hentikan pengisian pada level baterai yang dipilih dan lanjutkan kembali pada ambang yang lebih rendah.</string>
+    <string name="battery_engine_cutoff">Hentikan pengisian pada</string>
+    <string name="battery_engine_cutoff_desc">Persentase baterai untuk memicu pemutusan pengisian.</string>
+    <string name="battery_engine_resume">Lanjutkan pengisian pada</string>
+    <string name="battery_engine_resume_desc">Pengisian dilanjutkan saat baterai mencapai persentase ini.</string>
+    <string name="battery_engine_current_section">KONTROL KECEPATAN PENGISIAN</string>
+    <string name="battery_engine_current_control">Aktifkan Charging Speed Control</string>
+    <string name="battery_engine_current_control_desc">Aktifkan kontrol arus internal. Batas arus adalah nilai maksimum, bukan jaminan fast charging.</string>
+    <string name="battery_engine_current_limit">Arus pengisian maksimum</string>
+    <string name="battery_engine_current_limit_desc">Batasi arus pengisian sisi baterai. Node dan satuan yang didukung dideteksi mesin.</string>
+    <string name="battery_engine_bypass">Bypass Charging</string>
+    <string name="battery_engine_bypass_desc">Gunakan strategi bypass internal. Auto-Cut dijeda selama bypass aktif.</string>
+    <string name="battery_engine_mode">Mode</string>
+    <string name="battery_engine_bypass_section">AMBANG BYPASS</string>
+    <string name="battery_engine_bypass_level">Aktifkan bypass pada</string>
+    <string name="battery_engine_bypass_level_desc">Persentase baterai untuk strategi bypass yang dipilih.</string>
+
+    <string name="battery_engine_bypass_strategy">Strategi bypass</string>
+    <string name="battery_engine_bypass_strategy_desc">SIM membatasi arus baterai; AUTO mengutamakan bypass hardware yang terdeteksi dan kembali ke SIM bila tidak tersedia; OPLUS memakai antarmuka bypass vendor.</string>
+
 </resources>

@@ -9,6 +9,55 @@ use std::sync::Arc;
 use tracing::{debug, error, warn};
 
 impl Daemon {
+    /// Synchronize Android Battery Saver with the unified HanniBomb power policy.
+    /// Games temporarily disable Android Battery Saver; the previous manual or
+    /// automatic request is restored when the game exits.
+    pub(crate) async fn sync_android_battery_saver(
+        &mut self,
+        game_active: bool,
+        android_saver_observed: bool,
+    ) {
+        let Some(enable) = self
+            .power_policy
+            .reconcile_android_saver(game_active, android_saver_observed)
+        else {
+            return;
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::platform::binder::set_power_save_mode_enabled(enable)
+        })
+        .await;
+        match result {
+            Ok(Ok(true)) => {
+                self.power_policy.mark_android_saver_command(enable);
+                self.status_cache.invalidate_power_cache();
+                tracing::info!(
+                    target: "hannibomb::power",
+                    "Android Battery Saver synchronized: enabled={} game_active={}",
+                    enable,
+                    game_active
+                );
+            }
+            Ok(Ok(false)) => tracing::warn!(
+                target: "hannibomb::power",
+                "Android Battery Saver Binder returned false (requested enabled={})",
+                enable
+            ),
+            Ok(Err(error)) => tracing::warn!(
+                target: "hannibomb::power",
+                "Unable to update Android Battery Saver (enabled={}): {:#}",
+                enable,
+                error
+            ),
+            Err(error) => tracing::warn!(
+                target: "hannibomb::power",
+                "Android Battery Saver worker failed: {}",
+                error
+            ),
+        }
+    }
+
     /// Apply phase: execute the decided state changes and hardware configurations.
     pub async fn apply(
         &mut self,
@@ -72,21 +121,19 @@ impl Daemon {
         self.last_fas_tuning_mode = None;
         self.fps_meter.clear();
         self.invalidate_tick_fps();
-        // Drop the active pidfd watcher while suspended, but keep last.pkg and last.pid
-        // synchronized with the observed foreground process so `get-pid` never reports
-        // `PKG=<app> PID=None` for a live process.
-        self.pid_tracker = None;
-        if let Some(pkg) = input.foreground_pkg.as_deref() {
-            self.set_last_pkg(pkg);
-            if primary_pid.is_some() {
-                self.last.pid = primary_pid;
-            }
-        }
+        // Emit the game-exit event while the previous package is still recorded.
+        // Updating `last.pkg` first would hide the game when the new foreground
+        // package is Home/System UI and suppress ACTION_GAME_EXIT.
         if should_emit_exit_before_powersave(self.last.screen_awake) {
             self.emit_game_exit_if_needed();
         }
         self.clear_game_binder_sessions().await;
         if entering_powersave {
+            // A game can transition directly to low-battery/manual Powersave
+            // without passing through apply_balance_and_clear. Release its
+            // vendor and thermal overrides on this transition as well.
+            self.vendor_lock.unlock_all();
+            self.restore_thermal_default();
             self.sync_dnd(DndMode::All);
             self.actuator.send(ActuatorCmd::SetWifiLowLatency(false));
             self.actuator.send(ActuatorCmd::SetStatusbarLock(false));
@@ -105,6 +152,15 @@ impl Daemon {
             ));
             self.actuator
                 .send(ActuatorCmd::SetPowerMode(PowerMode::DeviceIdle, true));
+        }
+        // Keep PID/package status synchronized even during sleep or a power-save
+        // override, but only after game-exit cleanup used the previous package.
+        self.pid_tracker = None;
+        if let Some(pkg) = input.foreground_pkg.as_deref() {
+            self.set_last_pkg(pkg);
+            if primary_pid.is_some() {
+                self.last.pid = primary_pid;
+            }
         }
         self.last.screen_awake = Some(screen_awake);
         self.last.battery_saver = Some(battery_saver);
@@ -361,15 +417,10 @@ impl Daemon {
             .unwrap_or(true);
         let game_cfg = gamelist.find(pkg);
         let enable_dnd = global_dnd && game_cfg.map(|c| c.enable_dnd).unwrap_or(true);
-        let target_mode = game_cfg
-            .and_then(|c| c.mode.as_deref())
-            .map(|m| match m.to_lowercase().as_str() {
-                "powersave" | "3" => ProfileMode::Powersave,
-                "balance" | "2" => ProfileMode::Balance,
-                "fast" | "fas" | "4" => ProfileMode::Fast,
-                _ => ProfileMode::Performance,
-            })
-            .unwrap_or(ProfileMode::Performance);
+        // Encore-compatible policy: a live whitelisted game always owns the
+        // Performance profile. Battery Saver and the 15% threshold are suspended
+        // until the game process exits; the normal power policy is then restored.
+        let target_mode = ProfileMode::Performance;
 
         let entering_game =
             should_treat_as_game_entry(self.last.pkg.as_deref(), pkg, self.last.screen_awake);

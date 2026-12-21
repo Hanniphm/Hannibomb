@@ -64,7 +64,7 @@
     <string name="games_installedapplications">Installed applications</string>
     <string name="games_target_fps">Target FPS</string>
     <string name="games_profile_mode">Profile Mode</string>
-    <string name="games_profile_mode_desc">Select optimization &amp; power preset for this game</string>
+    <string name="games_profile_mode_desc">遊戲執行時一律使用效能模式。Android 省電模式會暫停，直到遊戲結束。</string>
     <string name="games_dnd">Auto Do Not Disturb</string>
     <string name="games_auto_record">Auto Record Benchmark</string>
     <string name="games_actuators_section">Hardware &amp; OS Actuators</string>

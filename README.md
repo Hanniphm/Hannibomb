@@ -28,6 +28,7 @@ Maintained by **hanni_phmm**.
 - Compose manager app with an optional floating HUD overlay
 - `hannibombctl` command-line utility for terminal monitoring and profile switching
 - Root-backed network controls: Private DNS, latency diagnostics, kernel TCP congestion selection, IPv6 status, and native Wi-Fi XML backup/restore
+- Integrated battery controls in the single HanniBomb module: automatic charge cutoff, bypass strategy, and charging-speed control
 
 ## Documentation
 

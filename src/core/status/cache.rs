@@ -93,7 +93,7 @@ impl SystemStatusCache {
 
     /// Convenience: derive the (`screen_awake`, `battery_saver`) pair
     /// the tick loop needs. Screen awake is probed cheaply via DRM/backlight sysfs,
-    /// while `IPowerManager.isPowerSaveMode()` is cached for 5s and skipped during sleep
+    /// while `IPowerManager.isPowerSaveMode()` is cached for 1s and skipped during sleep
     /// to avoid repeated synchronous Binder calls on every daemon tick.
     pub fn power_state(&self) -> (bool, bool) {
         #[cfg(target_os = "android")]
@@ -153,7 +153,7 @@ impl SystemStatusCache {
 static POWER_SAVE_CACHE: std::sync::Mutex<Option<(bool, Instant)>> = std::sync::Mutex::new(None);
 
 #[cfg(target_os = "android")]
-const POWER_SAVE_CACHE_TTL: Duration = Duration::from_secs(5);
+const POWER_SAVE_CACHE_TTL: Duration = Duration::from_secs(1);
 
 #[cfg(target_os = "android")]
 fn cached_power_save_mode() -> Option<bool> {

@@ -1,14 +1,15 @@
 use super::{PipelineInput, PowerSnapshot};
-use crate::core::pid::PidTracker;
 use crate::daemon::engine::Daemon;
 
 impl Daemon {
     /// Ingest phase: gather current system power, focused app, and PID validity.
     pub fn ingest(&mut self) -> PipelineInput {
-        let (screen_awake, battery_saver) = self.status_cache.power_state();
+        let (screen_awake, android_battery_saver) = self.status_cache.power_state();
+        let battery_pct = crate::core::telemetry::battery::capacity_pct();
+        self.power_policy.update_battery_level(battery_pct);
         let power = PowerSnapshot {
             screen_awake,
-            battery_saver,
+            battery_saver: self.power_policy.powersave_requested(android_battery_saver),
         };
 
         let override_pkg = self
@@ -124,8 +125,18 @@ impl Daemon {
             }
         };
 
-        let is_pid_valid =
-            !package_pids.is_empty() || self.pid_tracker.as_ref().is_some_and(PidTracker::is_alive);
+        // Re-validate the candidate against the current foreground package.
+        // If the companion's PID is stale, fall back to a package-verified PID
+        // from the cgroup/procfs scan. Never use the prior app's PID tracker to
+        // claim that a newly focused game is alive.
+        let focused_pid = focused_pid
+            .filter(|pid| {
+                pkg_opt.as_deref().is_some_and(|pkg| {
+                    crate::platform::common::procfs::verify_pid_package(*pid, pkg)
+                })
+            })
+            .or_else(|| package_pids.first().copied());
+        let is_pid_valid = focused_pid.is_some();
 
         tracing::debug!(
             target: "hannibomb::pipeline",
@@ -142,6 +153,7 @@ impl Daemon {
 
         PipelineInput {
             power,
+            android_battery_saver,
             foreground_pkg: pkg_opt,
             focused_pid,
             package_pids,
