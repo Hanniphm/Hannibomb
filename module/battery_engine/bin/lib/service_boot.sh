@@ -2,6 +2,7 @@
 # service: boot / workers / helpers
 # （由 service.sh 在 common.sh 之后 source）
 
+QSC_SERVICE_STAGE="boot:prepare_paths"
 
 # 必须先有 data/：热更新后若目录尚未就绪，后面的 pid/心跳重定向会静默失败，
 # verifier 就会读到 pid=? loops=? 并误判接管失败。
@@ -9,6 +10,7 @@ mkdir -p "$DATADIR" "$CONFDIR" "$ASSETDIR" 2>/dev/null
 # 单实例（#6）：避免 Magisk/热更新/手工重复拉起叠跑，放大电流失败黑名单写盘
 QSC_SERVICE_LOCK_DIR="$DATADIR/service.lock.d"
 QSC_SERVICE_HAS_FLOCK=0
+QSC_SERVICE_STAGE="boot:singleton_lock"
 
 # Android Toybox flock may reject shell-owned file descriptors.
 # Use atomic mkdir locking instead.
@@ -60,10 +62,42 @@ if ! qsc_service_write_boot_markers; then
 	mkdir -p "$DATADIR" 2>/dev/null
 	qsc_service_write_boot_markers || true
 fi
-# 热更新拉起时 stderr 接在 data/service_start.err 供诊断；过了启动期就不再写，避免常驻增长
 # 不再拉常驻 heartbeat 子进程；心跳只在 lean/满轮/开机由 qsc_service_heartbeat 节流写盘。
+qsc_service_signal_exit() {
+    QSC_SERVICE_EXIT_REASON="signal:$1"
+    QSC_SERVICE_STAGE="signal:$1"
+    exit "$2"
+}
+
 qsc_service_exit() {
-	 type restore_battery_hardware >/dev/null 2>&1 && restore_battery_hardware
+    local _qsc_exit_code="$?"
+    local _qsc_exit_reason="${QSC_SERVICE_EXIT_REASON:-normal}"
+    local _qsc_exit_stage="${QSC_SERVICE_STAGE:-unknown}"
+    local _qsc_exit_time
+    [ "${QSC_SERVICE_EXIT_HANDLED:-0}" = "1" ] && return 0
+    QSC_SERVICE_EXIT_HANDLED=1
+    _qsc_exit_time="$(date +%F_%T 2>/dev/null)"
+    case "$_qsc_exit_reason" in
+        normal)
+            [ "$_qsc_exit_code" -eq 0 ] 2>/dev/null || _qsc_exit_reason="exit_code"
+            ;;
+    esac
+
+    # Persist the cause before recovery actions, which may themselves fail.
+    {
+        printf 'pid=%s\n' "$$"
+        printf 'started_at=%s\n' "${QSC_SERVICE_BOOT_AT:-unknown}"
+        printf 'ended_at=%s\n' "$_qsc_exit_time"
+        printf 'exit_code=%s\n' "$_qsc_exit_code"
+        printf 'exit_reason=%s\n' "$_qsc_exit_reason"
+        printf 'stage=%s\n' "$_qsc_exit_stage"
+        printf 'loop_count=%s\n' "${QSC_SERVICE_LOOP_COUNT:-0}"
+        printf 'full_rounds=%s\n' "${QSC_SERVICE_FULL_ROUNDS:-0}"
+        printf 'skip_rounds=%s\n' "${QSC_SERVICE_SKIP_ROUNDS:-0}"
+    } >"$DATADIR/service_exit.state.tmp" 2>/dev/null &&
+        mv -f "$DATADIR/service_exit.state.tmp" "$DATADIR/service_exit.state" 2>/dev/null
+
+    type restore_battery_hardware >/dev/null 2>&1 && restore_battery_hardware
 	if [ "$(cat "$DATADIR/service_pid" 2>/dev/null | tr -d ' \r\n')" = "$$" ]; then
 		printf 'pid=%s\nstarted_at=%s\nstate=stopped\n' "$$" "$QSC_SERVICE_BOOT_AT" \
 			>"$DATADIR/service_start.state.tmp" 2>/dev/null &&
@@ -77,8 +111,12 @@ qsc_service_exit() {
 	fi
 }
 trap qsc_service_exit 0
-# 信号处理必须真正退出：只清理不 exit 会让 pkill 杀不掉旧服务，热更新新旧两份叠跑
-trap 'exit 143' 1 2 3 15
+# Preserve the actual signal in the exit record for diagnosis.
+trap 'qsc_service_signal_exit HUP 129' 1
+trap 'qsc_service_signal_exit INT 130' 2
+trap 'qsc_service_signal_exit QUIT 131' 3
+trap 'qsc_service_signal_exit TERM 143' 15
+QSC_SERVICE_STAGE="boot:wait_core_script"
 # 清理极老版本残留的 heartbeat pid 文件（不再杀进程）
 rm -f "$DATADIR/service_heartbeat_pid" 2>/dev/null
 
@@ -91,6 +129,7 @@ until [ -f "$BINDIR/qsc_switch.sh" ]; do
 	sleep 5
 done
 
+QSC_SERVICE_STAGE="boot:settle"
 sleep 5
 mkdir -p "$DATADIR" "$CONFDIR" "$ASSETDIR"
 # 补写一次：防止启动早期写盘失败后 verifier 一直读到空 pid
@@ -154,9 +193,11 @@ qsc_start_switch_scan() {
 	printf '%s\n' "$_scan_pid" >"$QSC_SCAN_LOCK/pid" 2>/dev/null
 }
 
+QSC_SERVICE_STAGE="boot:scan_stop_nodes"
 qsc_start_switch_scan
 # 电流探测和机型档案都可能扫很久。热更新要在两分钟内看到主循环，
 # 不能让它们堵住 service 进入循环；未插电时主循环本来就会重试。
+QSC_SERVICE_STAGE="boot:scan_current_nodes"
 if [ -f "$BINDIR/list_current.sh" ]; then
 	chmod 0755 "$BINDIR/list_current.sh" 2>/dev/null
 	if command -v setsid >/dev/null 2>&1; then
@@ -166,6 +207,7 @@ if [ -f "$BINDIR/list_current.sh" ]; then
 	fi
 fi
 # 按本机节点生成/刷新 device.profile（MCA 等能力动态启用）
+QSC_SERVICE_STAGE="boot:detect_device"
 if [ -f "$BINDIR/detect_device.sh" ]; then
 	if command -v setsid >/dev/null 2>&1; then
 		setsid sh "$BINDIR/detect_device.sh" </dev/null >/dev/null 2>&1 &
@@ -178,6 +220,7 @@ else
 fi
 rm -f "$DATADIR/now_c"
 rm -f "$DATADIR/history_last_lv"
+QSC_SERVICE_STAGE="boot:cleanup"
 # 启动清理：临时/调试类文件可清；充放电历史与事件线保留。
 # debug.log 跨服务重启保留链路，仅做字节封顶（见 qsc_boot_cleanup_logs）。
 if type qsc_boot_cleanup_logs >/dev/null 2>&1; then
@@ -563,6 +606,7 @@ else
     type qsc_description_restore_static >/dev/null 2>&1 && qsc_description_restore_static
 fi
 
+QSC_SERVICE_STAGE="boot:description_worker"
 # 简介刷新 worker 要在所有可能阻塞的初始化任务之前启动。
 # 否则 list_curr/detect_device 或兼容模块扫描只要卡住，热更新后的过渡文案
 # 就会先成功变成一轮电量，随后没有任何进程继续刷新。
@@ -643,3 +687,4 @@ if ! type qsc_ps_wait >/dev/null 2>&1; then
 	qsc_ps_wait() { sleep "${1:-3}"; }
 fi
 type qsc_ps_log_startup >/dev/null 2>&1 && qsc_ps_log_startup
+QSC_SERVICE_STAGE="boot:ready"

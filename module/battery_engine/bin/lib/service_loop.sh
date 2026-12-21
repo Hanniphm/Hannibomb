@@ -252,11 +252,14 @@ qsc_service_unplug_housekeep() {
 }
 
 qsc_service_loop_once() {
+	QSC_SERVICE_STAGE="loop:begin"
 	QSC_SERVICE_LOOP_COUNT=$((QSC_SERVICE_LOOP_COUNT + 1))
+	QSC_SERVICE_STAGE="loop:hot_finalize"
 	qsc_hot_finalize_maybe
 	# 省电快路径：未插电且未维持停充时，本轮只读几个 online 节点就睡，
 	# 不 fork qsc_switch.sh（那会重新解析约 90KB 脚本并触发多次写盘）。
 	if type qsc_ps_load_conf >/dev/null 2>&1; then
+		QSC_SERVICE_STAGE="loop:adapter_edges"
 		# 智能插座：先采样 VBUS/MCA 通断边沿（可打断 lean / maintain）
 		_adapter_edge=0
 		if type qsc_ps_handle_adapter_power_edges >/dev/null 2>&1 &&
@@ -273,11 +276,13 @@ qsc_service_loop_once() {
 			QSC_SERVICE_LEAN_IDLE=0
 			qsc_runtime_trace "H1" "lean_break_restore" "$QSC_SERVICE_LOOP_COUNT"
 		fi
+		QSC_SERVICE_STAGE="loop:idle_step"
 		if type qsc_service_lean_idle_step >/dev/null 2>&1 &&
 			qsc_service_lean_idle_step; then
 			return 0
 		fi
 
+		QSC_SERVICE_STAGE="loop:load_power_state"
 		qsc_ps_load_conf
 		qsc_ps_now
 		_now="$QSC_PS_NOW"
@@ -289,6 +294,7 @@ qsc_service_loop_once() {
 			qsc_service_lean_maintain_step; then
 			return 0
 		fi
+		QSC_SERVICE_STAGE="loop:unplug_housekeep"
 		qsc_service_unplug_housekeep 0
 		# region agent log
 		qsc_runtime_trace "H1" "after_description" "$QSC_SERVICE_LOOP_COUNT"
@@ -308,6 +314,7 @@ qsc_service_loop_once() {
 			# endregion
 		fi
 		# region agent log
+		QSC_SERVICE_STAGE="loop:skip_decision"
 		qsc_ps_can_skip_round "$_now"
 		_skip_rc="$?"
 		qsc_runtime_trace "H1" "skip_result" "$_skip_rc"
@@ -321,6 +328,7 @@ qsc_service_loop_once() {
 			else
 				QSC_PS_IDLE_EFF="${QSC_PS_IDLE:-30}"
 			fi
+			QSC_SERVICE_STAGE="loop:idle_wait"
 			qsc_ps_wait "$QSC_PS_IDLE_EFF"
 			# region agent log
 			_wait_rc="$?"
@@ -344,6 +352,7 @@ qsc_service_loop_once() {
 
 	QSC_SERVICE_LEAN_IDLE=0
 	QSC_SERVICE_FULL_ROUNDS=$((QSC_SERVICE_FULL_ROUNDS + 1))
+	QSC_SERVICE_STAGE="loop:full_switch"
 	# 停充决策属于可恢复的单轮任务，不能让某个 sysfs/系统服务调用把
 	# 主循环永久占住；超时后下一轮会继续刷新简介和重新评估。
 	# region agent log
@@ -362,6 +371,7 @@ qsc_service_loop_once() {
 	# endregion
 	# qsc_switch 期间电量/供电状态可能已经变化；等待前再刷新一次，
 	# 避免 module.prop 在下一次 qscd 唤醒前继续显示旧快照。
+	QSC_SERVICE_STAGE="loop:post_switch_description"
 	if type qsc_ps_load_conf >/dev/null 2>&1 && type qsc_ps_refresh_desc >/dev/null 2>&1; then
 		qsc_ps_load_conf
 		qsc_ps_now
@@ -380,9 +390,11 @@ qsc_service_loop_once() {
 	# region agent log
 	qsc_runtime_trace "H1" "wait_enter" "$_sleep"
 	# endregion
+	QSC_SERVICE_STAGE="loop:final_wait"
 	qsc_ps_wait "$_sleep"
 	# region agent log
 	_wait_rc="$?"
 	qsc_runtime_trace "H1" "wait_exit" "$_wait_rc"
 	# endregion
+	QSC_SERVICE_STAGE="loop:complete"
 }
