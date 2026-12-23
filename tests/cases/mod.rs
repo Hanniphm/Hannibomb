@@ -35,3 +35,4 @@ mod system_status;
 mod thermal;
 mod walt;
 mod watcher;
+mod auto_profile;

@@ -836,7 +836,7 @@
     <string name="discord_info_privacy_desc">No data is harvested or sent to any external server; everything lives locally on your phone. If anyone claims this steals cookies or accounts, tell them to read the open-source code themselves.</string>
     <string name="config_sec_power_policy">Power policy</string>
     <string name="config_respect_battery_saver">Respect Android Battery Saver</string>
-    <string name="config_respect_battery_saver_desc">When enabled, Battery Saver can temporarily switch the daemon to Power Save. When disabled, your selected profile stays active.</string>
+    <string name="config_respect_battery_saver_desc">Respects Android Battery Saver for global governor handling. Automatic profiles use the actual battery percentage and keep Performance while a game is foreground.</string>
     <string name="config_color_display_title">Color Display</string>
     <string name="config_color_display_enable">Enable color enhancement</string>
     <string name="config_color_display_enable_desc">Adjust SurfaceFlinger color intensity now and after reboot.</string>

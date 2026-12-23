@@ -3,12 +3,21 @@ use crate::core::pid::PidTracker;
 use crate::daemon::engine::Daemon;
 
 impl Daemon {
-    /// Ingest phase: gather current system power, focused app, and PID validity.
-    pub fn ingest(&mut self) -> PipelineInput {
+    /// Ingest phase: gather current system power, battery capacity, focused app,
+    /// and PID validity. Battery sampling reuses the existing bounded telemetry cache.
+    pub async fn ingest(&mut self) -> PipelineInput {
         let (screen_awake, battery_saver) = self.status_cache.power_state();
+        // Keep the last known percentage during a transient sysfs read failure;
+        // this prevents a temporary telemetry gap from restoring Balance while
+        // the last confirmed battery state is still at or below the threshold.
+        let battery_pct = crate::core::telemetry::battery::snapshot_cached()
+            .await
+            .pct
+            .or(self.last.battery_pct);
         let power = PowerSnapshot {
             screen_awake,
             battery_saver,
+            battery_pct,
         };
 
         let override_pkg = self
@@ -129,7 +138,7 @@ impl Daemon {
 
         tracing::debug!(
             target: "hannibomb::pipeline",
-            "Ingest: source={} pkg={:?} focused_pid={:?} pids={:?} pid_valid={} floating={} screen={} saver={}",
+            "Ingest: source={} pkg={:?} focused_pid={:?} pids={:?} pid_valid={} floating={} screen={} saver={} battery={:?}%",
             source,
             pkg_opt,
             focused_pid,
@@ -138,6 +147,7 @@ impl Daemon {
             is_floating,
             power.screen_awake,
             power.battery_saver,
+            power.battery_pct,
         );
 
         PipelineInput {

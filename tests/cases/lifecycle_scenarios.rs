@@ -98,6 +98,7 @@ fn test_rapid_app_switching_stability() {
     let power = PowerSnapshot {
         screen_awake: true,
         battery_saver: false,
+        battery_pct: Some(80),
     };
 
     let pids = [1000];

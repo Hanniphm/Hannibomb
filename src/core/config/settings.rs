@@ -91,8 +91,8 @@ pub struct DaemonConfig {
     #[serde(default = "default_mode")]
     pub default_mode: String,
 
-    /// When true, Android Battery Saver may temporarily force Powersave.
-    /// False keeps the user-selected profile authoritative.
+    /// When true, Android Battery Saver suppresses global-governor changes.
+    /// Automatic profile selection is based on physical battery percentage.
     #[serde(default)]
     pub respect_battery_saver: bool,
 }

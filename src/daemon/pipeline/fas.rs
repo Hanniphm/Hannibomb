@@ -13,7 +13,11 @@ impl Daemon {
         pids: &[i32],
         gamelist: &GameList,
     ) -> Result<()> {
-        let primary_pid = pids.first().copied();
+        let primary_pid = pids.first().copied().or_else(|| {
+            self.last
+                .pid
+                .filter(|pid| crate::platform::common::procfs::verify_pid_package(*pid, pkg))
+        });
         if primary_pid.is_some() && (self.last.pid != primary_pid || self.pid_tracker.is_none()) {
             self.set_pid(primary_pid);
         }
@@ -45,10 +49,29 @@ impl Daemon {
             .unwrap_or(true);
         let is_game = self.cached_whitelist.contains(pkg);
         let enable_dnd = is_game && global_dnd && game_cfg.map(|c| c.enable_dnd).unwrap_or(true);
-        if is_game && self.last.governor.as_deref() != Some(governor) {
-            crate::platform::cpu::governor::set_governor_cached(governor);
-            self.last.governor = Some(governor.to_owned());
-            self.expected_game_governor = Some(governor.to_owned());
+        if is_game {
+            let _profile_guard = self
+                .profile_lock
+                .lock()
+                .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
+            let active_mode_differs = self
+                .active_mode
+                .read()
+                .ok()
+                .is_none_or(|active| *active != ProfileMode::Performance);
+            if self.last.profile_mode != Some(ProfileMode::Performance)
+                || active_mode_differs
+                || self.last.governor.as_deref() != Some(governor)
+            {
+                profile::apply_performance_with_config(governor, enable_dnd, primary_pid)?;
+                self.last.profile_mode = Some(ProfileMode::Performance);
+                self.last.governor = Some(governor.to_owned());
+                if let Ok(mut active) = self.active_mode.write() {
+                    *active = ProfileMode::Performance;
+                }
+                self.expected_game_governor = Some(governor.to_owned());
+                debug!(target: "hannibomb::profile", "[AUTO PROFILE] Reasserted Performance for foreground game {}", pkg);
+            }
         }
 
         let is_floating = self.status_cache.is_floating();
@@ -253,12 +276,22 @@ impl Daemon {
             .profile_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
-        if self.last.profile_mode != Some(ProfileMode::Performance) {
+        let active_mode_differs = self
+            .active_mode
+            .read()
+            .ok()
+            .is_none_or(|active| *active != ProfileMode::Performance);
+        if self.last.profile_mode != Some(ProfileMode::Performance) || active_mode_differs {
             debug!(target: "hannibomb::fas", "FAS decision: {label} → applying boost");
-            if let Err(e) = apply_fn() {
-                error!(target: "hannibomb::fas", ?e, "Failed to apply {label}");
+            match apply_fn() {
+                Ok(()) => {
+                    self.last.profile_mode = Some(ProfileMode::Performance);
+                    if let Ok(mut active) = self.active_mode.write() {
+                        *active = ProfileMode::Performance;
+                    }
+                }
+                Err(e) => error!(target: "hannibomb::fas", ?e, "Failed to apply {label}"),
             }
-            self.last.profile_mode = Some(ProfileMode::Performance);
         } else {
             debug!(target: "hannibomb::fas", "FAS decision: {label} → already boosted, skip");
         }
@@ -270,15 +303,17 @@ impl Daemon {
             .profile_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
-        let active_default = self.default_mode();
-        if self.last.profile_mode != Some(active_default) {
-            let res = match active_default {
-                ProfileMode::Performance | ProfileMode::Fast => {
-                    profile::apply_performance_with_config(game_governor, enable_dnd, None)
-                }
-                ProfileMode::Balance => profile::apply_balance_with_dnd(game_governor, enable_dnd),
-                ProfileMode::Powersave => profile::apply_powersave_with_dnd(enable_dnd),
-            };
+        // A FAS Reduce action may soften dynamic boosts, but while a game is
+        // foreground it must never replace the global profile with Balance or
+        // Powersave. The game-priority profile remains Performance.
+        let active_default = ProfileMode::Performance;
+        let active_mode_differs = self
+            .active_mode
+            .read()
+            .ok()
+            .is_none_or(|active| *active != active_default);
+        if self.last.profile_mode != Some(active_default) || active_mode_differs {
+            let res = profile::apply_performance_with_config(game_governor, enable_dnd, None);
 
             if let Err(e) = res {
                 error!(target: "hannibomb::fas", ?e, "FAS decision: REDUCE → failed to apply {:?}", active_default);
@@ -287,6 +322,9 @@ impl Daemon {
                 self.last.profile_mode = Some(active_default);
                 self.last.governor =
                     (active_default != ProfileMode::Powersave).then(|| game_governor.to_owned());
+                if let Ok(mut active) = self.active_mode.write() {
+                    *active = active_default;
+                }
             }
         } else {
             debug!(target: "hannibomb::fas", "FAS decision: REDUCE → already {:?}, skip", active_default);

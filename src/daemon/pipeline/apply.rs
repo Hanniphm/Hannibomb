@@ -30,7 +30,11 @@ impl Daemon {
                 self.run_fas_pipeline(pkg, pids, gamelist).await
             }
             PipelineDecision::SameAppMonitor { pkg } => {
-                self.monitor_app_frames(pkg, primary_pid).await
+                if self.cached_whitelist.contains(pkg) {
+                    self.monitor_game_profile(pkg, primary_pid, gamelist).await
+                } else {
+                    self.monitor_app_frames(pkg, primary_pid).await
+                }
             }
             PipelineDecision::EnterGame { pkg, pid, pids } => {
                 self.apply_enter_game(pkg, pid, pids, gamelist).await
@@ -43,21 +47,41 @@ impl Daemon {
         input: &PipelineInput,
         primary_pid: Option<i32>,
     ) -> Result<()> {
-        let (screen_awake, battery_saver) = self.status_cache.power_state();
+        let screen_awake = input.power.screen_awake;
+        let battery_saver = input.power.battery_saver;
         let target = ProfileMode::Powersave;
         let entering_powersave = self.last.profile_mode != Some(target);
-        if entering_powersave {
-            let profile_result = match self.profile_lock.lock() {
-                Ok(_guard) => profile::apply_powersave(),
-                Err(_) => Err(anyhow::anyhow!("profile lock poisoned")),
-            };
-            if let Err(e) = profile_result {
-                error!(target: "hannibomb::profile", ?e, "Failed to apply POWERSAVE");
-            } else {
+        let profile_result: Result<bool> = match self.profile_lock.lock() {
+            Ok(_guard) => {
+                // Read shared Profile Manager state under the same lock used by
+                // IPC requests, so a profile change cannot slip between the
+                // decision and the Powersave application.
+                let active_mode_differs = self
+                    .active_mode
+                    .read()
+                    .ok()
+                    .is_none_or(|active| *active != target);
+                if entering_powersave || active_mode_differs {
+                    profile::apply_powersave().map(|()| {
+                        if let Ok(mut active) = self.active_mode.write() {
+                            *active = target;
+                        }
+                        true
+                    })
+                } else {
+                    Ok(false)
+                }
+            }
+            Err(_) => Err(anyhow::anyhow!("profile lock poisoned")),
+        };
+        match profile_result {
+            Ok(true) => {
                 debug!(target: "hannibomb::daemon", "Applied POWERSAVE (screen: {}, saver: {})", screen_awake, battery_saver);
                 self.last.profile_mode = Some(target);
                 self.last.governor = None;
             }
+            Ok(false) => {}
+            Err(e) => error!(target: "hannibomb::profile", ?e, "Failed to apply POWERSAVE"),
         }
         self.apply_ceiling_for_state(Some(crate::platform::cpu::ceiling::CeilingLevel::Low), None);
         self.ebpf_detach_all().await;
@@ -72,18 +96,24 @@ impl Daemon {
         self.last_fas_tuning_mode = None;
         self.fps_meter.clear();
         self.invalidate_tick_fps();
-        // Drop the active pidfd watcher while suspended, but keep last.pkg and last.pid
-        // synchronized with the observed foreground process so `get-pid` never reports
-        // `PKG=<app> PID=None` for a live process.
+        // Emit an exit while the previous game package is still recorded, then
+        // synchronize the foreground snapshot. This avoids losing the exit event
+        // when a game is replaced by the launcher at low battery.
+        if should_emit_exit_before_powersave(self.last.screen_awake)
+            && self.is_in_game_session()
+        {
+            self.emit_game_exit_if_needed();
+        }
+        // Drop the active pidfd watcher while suspended, but keep foreground state
+        // synchronized. A missing foreground while the screen is awake means the
+        // previous game has actually left; do not retain a ghost game package.
         self.pid_tracker = None;
         if let Some(pkg) = input.foreground_pkg.as_deref() {
             self.set_last_pkg(pkg);
-            if primary_pid.is_some() {
-                self.last.pid = primary_pid;
-            }
-        }
-        if should_emit_exit_before_powersave(self.last.screen_awake) {
-            self.emit_game_exit_if_needed();
+            self.last.pid = primary_pid;
+        } else if screen_awake {
+            self.last.pkg = None;
+            self.last.pid = None;
         }
         self.clear_game_binder_sessions().await;
         if entering_powersave {
@@ -128,8 +158,16 @@ impl Daemon {
             warn!(target: "hannibomb::profile", "Profile lock poisoned; skipping profile application");
             return;
         };
-        // Read the selected mode only after acquiring the same lock used by IPC.
-        let active_default = self.default_mode();
+        // No game means Auto Profile owns the base state: Balance above the
+        // battery threshold, Powersave at/below it (selected in PolicyEngine).
+        // Keep the persisted manual/default preference intact for compatibility,
+        // but do not let it override automatic no-game behavior.
+        let active_default = ProfileMode::Balance;
+        let active_mode_differs = self
+            .active_mode
+            .read()
+            .ok()
+            .is_none_or(|active| *active != active_default);
         let default_gov = self
             .balance_governor
             .read()
@@ -139,6 +177,7 @@ impl Daemon {
         let desired_gov =
             (active_default != ProfileMode::Powersave).then_some(default_gov.as_str());
         if self.last.profile_mode != Some(active_default)
+            || active_mode_differs
             || (desired_gov.is_some() && self.last.governor.as_deref() != desired_gov)
         {
             let res = match active_default {
@@ -161,6 +200,9 @@ impl Daemon {
                 self.last.profile_mode = Some(active_default);
                 self.last.governor =
                     (active_default != ProfileMode::Powersave).then_some(default_gov);
+                if let Ok(mut active) = self.active_mode.write() {
+                    *active = active_default;
+                }
             }
         }
     }
@@ -290,8 +332,9 @@ impl Daemon {
     }
 
     async fn monitor_app_frames(&mut self, _pkg: &str, focused_pid: Option<i32>) -> Result<()> {
-        // Non-whitelisted apps stay on the user's configured default profile;
-        // never run FAS CPU/GPU boost or setpriority(-20) on regular UI apps.
+        // Non-game apps use Auto Profile's Balance base state when battery is
+        // above the threshold; low battery is handled earlier by PolicyEngine.
+        // Never run FAS CPU/GPU boost or setpriority(-20) on regular UI apps.
         let waking_from_powersave = self.last.profile_mode == Some(ProfileMode::Powersave);
         self.apply_default_profile("monitored app");
         if waking_from_powersave {
@@ -315,16 +358,71 @@ impl Daemon {
         Ok(())
     }
 
+    async fn monitor_game_profile(
+        &mut self,
+        pkg: &str,
+        focused_pid: Option<i32>,
+        gamelist: &GameList,
+    ) -> Result<()> {
+        let primary_pid = focused_pid.or_else(|| self.last.pid);
+        if primary_pid.is_some() && (self.last.pid != primary_pid || self.pid_tracker.is_none()) {
+            self.set_pid(primary_pid);
+        }
+
+        let game_cfg = gamelist.find(pkg);
+        let governor = game_cfg
+            .filter(|cfg| !cfg.cpu_governor.is_empty())
+            .map(|cfg| cfg.cpu_governor.clone())
+            .unwrap_or_else(|| {
+                self.balance_governor
+                    .read()
+                    .map(|value| value.as_str().to_owned())
+                    .unwrap_or_else(|_| "schedutil".to_owned())
+            });
+        let global_dnd = self
+            ._shared_settings
+            .read()
+            .map(|settings| settings.dnd.default_enable)
+            .unwrap_or(true);
+        let enable_dnd = global_dnd && game_cfg.map(|cfg| cfg.enable_dnd).unwrap_or(true);
+
+        let _profile_guard = self
+            .profile_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
+        let active_mode_differs = self
+            .active_mode
+            .read()
+            .ok()
+            .is_none_or(|active| *active != ProfileMode::Performance);
+        if self.last.profile_mode != Some(ProfileMode::Performance)
+            || active_mode_differs
+            || self.last.governor.as_deref() != Some(governor.as_str())
+        {
+            profile::apply_performance_with_config(&governor, enable_dnd, primary_pid)?;
+            self.last.profile_mode = Some(ProfileMode::Performance);
+            self.last.governor = Some(governor.clone());
+            if let Ok(mut active) = self.active_mode.write() {
+                *active = ProfileMode::Performance;
+            }
+            self.expected_game_governor = Some(governor);
+            debug!(target: "hannibomb::profile", "[AUTO PROFILE] Reasserted Performance for foreground game {}", pkg);
+        }
+
+        self.set_last_pkg(pkg);
+        Ok(())
+    }
+
     async fn apply_enter_game(
         &mut self,
         pkg: &str,
-        pid: i32,
+        pid: Option<i32>,
         pids: &[i32],
         gamelist: &GameList,
     ) -> Result<()> {
-        let changed = self.last.pkg.as_deref() != Some(pkg) || self.last.pid != Some(pid);
+        let changed = self.last.pkg.as_deref() != Some(pkg) || self.last.pid != pid;
         if changed && should_log_change(&self.last, self.log_debounce_ms) {
-            debug!(target: "hannibomb::daemon", "Foreground {} PID={}", pkg, pid);
+            debug!(target: "hannibomb::daemon", "Foreground {} PID={:?}", pkg, pid);
             bump_log(&mut self.last);
         }
         if self.applied_refresh_rate == Some(60) {
@@ -350,23 +448,16 @@ impl Daemon {
             .unwrap_or(true);
         let game_cfg = gamelist.find(pkg);
         let enable_dnd = global_dnd && game_cfg.map(|c| c.enable_dnd).unwrap_or(true);
-        let target_mode = game_cfg
-            .and_then(|c| c.mode.as_deref())
-            .map(|m| match m.to_lowercase().as_str() {
-                "powersave" | "3" => ProfileMode::Powersave,
-                "balance" | "2" => ProfileMode::Balance,
-                "fast" | "fas" | "4" => ProfileMode::Fast,
-                _ => ProfileMode::Performance,
-            })
-            .unwrap_or(ProfileMode::Performance);
+        // Automatic game priority is absolute: the foreground game always
+        // selects Performance. Per-game governor, FPS, thermal, DND, display,
+        // and other tuning settings remain untouched.
+        let target_mode = ProfileMode::Performance;
 
-        let primary_pid = match pids.first().copied() {
-            Some(p) => Some(p),
-            None if pid > 0 && crate::platform::common::procfs::verify_pid_package(pid, pkg) => {
-                Some(pid)
-            }
-            _ => None,
-        };
+        let primary_pid = pids.first().copied().or_else(|| {
+            pid.filter(|value| {
+                *value > 0 && crate::platform::common::procfs::verify_pid_package(*value, pkg)
+            })
+        });
 
         let entering_game =
             should_treat_as_game_entry(self.last.pkg.as_deref(), pkg, self.last.screen_awake);
@@ -413,7 +504,7 @@ impl Daemon {
                 target: "status",
                 "apply.enter pkg={} pid={} mode={} user={}",
                 pkg,
-                primary_pid.unwrap_or(pid),
+                primary_pid.or(pid).unwrap_or(0),
                 mode_str,
                 uid
             );
@@ -468,40 +559,73 @@ impl Daemon {
                 .unwrap_or_else(|| "schedutil".to_owned()),
         };
         let desired_gov = (target_mode != ProfileMode::Powersave).then_some(governor.as_str());
-        if self.last.profile_mode != Some(target_mode)
-            || (desired_gov.is_some() && self.last.governor.as_deref() != desired_gov)
-        {
+        let last_profile_mode = self.last.profile_mode;
+        let governor_differs = desired_gov.is_some() && self.last.governor.as_deref() != desired_gov;
+        let active_mode_differs = self
+            .active_mode
+            .read()
+            .ok()
+            .is_none_or(|active| *active != target_mode);
+        if last_profile_mode != Some(target_mode) || active_mode_differs || governor_differs {
             let profile_lock = Arc::clone(&self.profile_lock);
-            let (governor, res) = tokio::task::spawn_blocking(move || {
-                let res = match profile_lock.lock() {
-                    Ok(_profile_guard) => match target_mode {
-                        ProfileMode::Performance | ProfileMode::Fast => {
-                            profile::apply_performance_with_config(&governor, enable_dnd, primary_pid)
+            let active_mode = Arc::clone(&self.active_mode);
+            let (governor, profile_result) = tokio::task::spawn_blocking(move || {
+                let result = match profile_lock.lock() {
+                    Ok(_profile_guard) => {
+                        let active_mode_differs = active_mode
+                            .read()
+                            .ok()
+                            .is_none_or(|active| *active != target_mode);
+                        let should_apply = last_profile_mode != Some(target_mode)
+                            || active_mode_differs
+                            || governor_differs;
+                        if should_apply {
+                            let apply_result = match target_mode {
+                                ProfileMode::Performance | ProfileMode::Fast => {
+                                    profile::apply_performance_with_config(
+                                        &governor,
+                                        enable_dnd,
+                                        primary_pid,
+                                    )
+                                }
+                                ProfileMode::Balance => profile::apply_balance(&governor),
+                                ProfileMode::Powersave => profile::apply_powersave(),
+                            };
+                            apply_result.map(|()| {
+                                if let Ok(mut active) = active_mode.write() {
+                                    *active = target_mode;
+                                }
+                                true
+                            })
+                        } else {
+                            Ok(false)
                         }
-                        ProfileMode::Balance => profile::apply_balance(&governor),
-                        ProfileMode::Powersave => profile::apply_powersave(),
-                    },
+                    }
                     Err(_) => Err(anyhow::anyhow!("profile lock poisoned")),
                 };
-                (governor, res)
+                (governor, result)
             })
             .await
             .map_err(|e| anyhow::anyhow!("profile worker panicked: {e}"))?;
 
-            if let Err(e) = res {
-                error!(target: "hannibomb::profile", ?e, "Failed to apply {:?}", target_mode);
-                crate::daemon::diag::emit_apply_error(
-                    "profile",
-                    &format!("apply({target_mode:?}, gov={governor}, pkg={pkg})"),
-                    &format!("{e:#}"),
-                    extract_os_errno(&e),
-                );
-            } else {
-                debug!(target: "hannibomb::daemon", "Applied {:?} for {} (governor: {}, dnd: {})", target_mode, pkg, governor, enable_dnd);
-                self.last.profile_mode = Some(target_mode);
-                self.last.governor =
-                    (target_mode != ProfileMode::Powersave).then(|| governor.clone());
-                self.expected_game_governor = Some(governor);
+            match profile_result {
+                Ok(false) => {}
+                Err(e) => {
+                    error!(target: "hannibomb::profile", ?e, "Failed to apply {:?}", target_mode);
+                    crate::daemon::diag::emit_apply_error(
+                        "profile",
+                        &format!("apply({target_mode:?}, gov={governor}, pkg={pkg})"),
+                        &format!("{e:#}"),
+                        extract_os_errno(&e),
+                    );
+                }
+                Ok(true) => {
+                    debug!(target: "hannibomb::daemon", "Applied {:?} for {} (governor: {}, dnd: {})", target_mode, pkg, governor, enable_dnd);
+                    self.last.profile_mode = Some(target_mode);
+                    self.last.governor =
+                        (target_mode != ProfileMode::Powersave).then(|| governor.clone());
+                    self.expected_game_governor = Some(governor);
+                }
             }
         }
 

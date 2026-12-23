@@ -1,17 +1,49 @@
 //! Pure policy evaluation engine.
 //!
-//! Evaluates system observations (screen power, battery saver, focused app)
-//! against operational rules (whitelists, FAS capability) to determine the next
-//! state transition (Powersave, EnterGame, SameAppFas, etc.).
+//! Evaluates system observations (screen power, battery percentage, focused app)
+//! against operational rules (game whitelist and FAS capability) to determine
+//! the next state transition. Game foreground has priority over battery policy.
 //!
 //! Zero-allocation: uses borrowed slices and string references.
 //! Pure: contains no I/O, tokio, Binder, or sysfs dependencies.
+
+/// Battery percentage at or below which the automatic no-game profile is Powersave.
+pub const AUTO_PROFILE_LOW_BATTERY_THRESHOLD: u8 = 15;
+
+/// Resolve the automatic target profile from one coherent snapshot.
+///
+/// Unknown battery readings are treated as normal battery conditions. The
+/// screen-off behavior remains the pre-existing unconditional Powersave rule.
+#[inline]
+pub fn automatic_profile_target(
+    screen_awake: bool,
+    battery_pct: Option<u8>,
+    game_is_foreground: bool,
+) -> crate::core::profile::ProfileMode {
+    use crate::core::profile::ProfileMode;
+
+    if !screen_awake
+        || (!game_is_foreground
+            && battery_pct.is_some_and(|pct| pct <= AUTO_PROFILE_LOW_BATTERY_THRESHOLD))
+    {
+        ProfileMode::Powersave
+    } else if game_is_foreground {
+        ProfileMode::Performance
+    } else {
+        ProfileMode::Balance
+    }
+}
 
 /// Subset of power state consumed by the policy tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PowerSnapshot {
     pub screen_awake: bool,
+    /// Android's system Battery Saver state is retained for telemetry only.
+    /// Automatic profile selection uses `battery_pct` instead.
     pub battery_saver: bool,
+    /// Physical battery capacity, 0–100. `None` means unavailable; that safely
+    /// falls back to Balance rather than guessing that the battery is low.
+    pub battery_pct: Option<u8>,
 }
 
 /// System observation snapshot at a discrete tick.
@@ -32,8 +64,6 @@ pub struct PolicyContext<'p> {
     pub is_whitelisted: bool,
     pub fas_enabled: bool,
     pub fas_available: bool,
-    /// Honor Android Battery Saver only when the user explicitly enables it.
-    pub respect_battery_saver: bool,
 }
 
 /// Operational action determined by the policy engine.
@@ -56,7 +86,10 @@ pub enum PolicyDecision<'a> {
     },
     EnterGame {
         pkg: &'a str,
-        pid: i32,
+        /// Optional because the foreground package can be reliably identified
+        /// before procfs has exposed its PID. A recognized game must still win
+        /// over low-battery policy while it is foreground.
+        pid: Option<i32>,
         pids: &'a [i32],
     },
 }
@@ -69,21 +102,21 @@ impl PolicyEngine {
         snapshot: &SystemSnapshot<'a>,
         ctx: &PolicyContext<'_>,
     ) -> PolicyDecision<'a> {
-        // 1. Screen off is an unconditional powersave transition.
-        if !snapshot.power.screen_awake {
+        let game_is_foreground = snapshot.foreground_pkg.is_some() && ctx.is_whitelisted;
+        // GAME PRIORITY > BATTERY PRIORITY. This is the single profile target
+        // resolver used by both decision logic and transition logging.
+        if automatic_profile_target(
+            snapshot.power.screen_awake,
+            snapshot.power.battery_pct,
+            game_is_foreground,
+        ) == crate::core::profile::ProfileMode::Powersave
+        {
             return PolicyDecision::Powersave;
         }
 
         let Some(pkg) = snapshot.foreground_pkg else {
             return PolicyDecision::NoForeground;
         };
-
-        // 2. Battery saver is an optional override. Manual profile selection
-        // remains authoritative by default, avoiding an unexpected bounce to
-        // Powersave whenever Android toggles its own battery saver state.
-        if snapshot.power.battery_saver && ctx.respect_battery_saver && !ctx.is_whitelisted {
-            return PolicyDecision::Powersave;
-        }
 
         let is_same_pkg = ctx.last_pkg == Some(pkg);
 
@@ -102,18 +135,12 @@ impl PolicyEngine {
                 pids: snapshot.package_pids,
                 reason: "not whitelisted",
             },
-            (false, _, true) => match snapshot.focused_pid {
-                Some(pid) => PolicyDecision::EnterGame {
-                    pkg,
-                    pid,
-                    pids: snapshot.package_pids,
-                },
-                None => PolicyDecision::NonWhitelisted {
-                    pkg,
-                    pid: None,
-                    pids: snapshot.package_pids,
-                    reason: "PID not found",
-                },
+            // A foreground package already recognized as a game remains a
+            // game even while procfs is resolving its PID.
+            (false, _, true) | (true, false, true) => PolicyDecision::EnterGame {
+                pkg,
+                pid: snapshot.focused_pid,
+                pids: snapshot.package_pids,
             },
             (true, false, false) => PolicyDecision::NonWhitelisted {
                 pkg,
@@ -121,36 +148,167 @@ impl PolicyEngine {
                 pids: snapshot.package_pids,
                 reason: "process dead",
             },
-            (true, false, true) => match snapshot.focused_pid {
-                Some(pid) => PolicyDecision::EnterGame {
-                    pkg,
-                    pid,
-                    pids: snapshot.package_pids,
-                },
-                None => PolicyDecision::NonWhitelisted {
-                    pkg,
-                    pid: None,
-                    pids: snapshot.package_pids,
-                    reason: "PID not found",
-                },
-            },
         }
     }
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::{PolicyContext, PolicyDecision, PolicyEngine, PowerSnapshot, SystemSnapshot};
+    use super::{
+        AUTO_PROFILE_LOW_BATTERY_THRESHOLD, PolicyContext, PolicyDecision, PolicyEngine,
+        PowerSnapshot, SystemSnapshot,
+    };
 
-    fn decision(respect_battery_saver: bool) -> PolicyDecision<'static> {
-        static PIDS: [i32; 1] = [123];
+    static PIDS: [i32; 1] = [123];
+
+    fn evaluate(
+        battery_pct: Option<u8>,
+        foreground_pkg: Option<&'static str>,
+        is_whitelisted: bool,
+        last_pkg: Option<&'static str>,
+        pid: Option<i32>,
+        pid_valid: bool,
+        fas_enabled: bool,
+        fas_available: bool,
+    ) -> PolicyDecision<'static> {
         let snapshot = SystemSnapshot {
-            power: PowerSnapshot { screen_awake: true, battery_saver: true },
-            foreground_pkg: Some("com.example.app"),
-            focused_pid: Some(123),
-            package_pids: &PIDS,
-            is_pid_valid: true,
+            power: PowerSnapshot {
+                screen_awake: true,
+                battery_saver: false,
+                battery_pct,
+            },
+            foreground_pkg,
+            focused_pid: pid,
+            package_pids: if pid.is_some() { &PIDS } else { &[] },
+            is_pid_valid: pid_valid,
+            is_floating: false,
+        };
+        let context = PolicyContext {
+            last_pkg,
+            is_whitelisted,
+            fas_enabled,
+            fas_available,
+        };
+        PolicyEngine::evaluate(&snapshot, &context)
+    }
+
+    #[test]
+    fn automatic_profile_target_matches_required_priority_matrix() {
+        use crate::core::profile::ProfileMode;
+        use super::automatic_profile_target;
+
+        let scenarios = [
+            (true, Some(80), false, ProfileMode::Balance),
+            (true, Some(16), false, ProfileMode::Balance),
+            (true, Some(15), false, ProfileMode::Powersave),
+            (true, Some(10), false, ProfileMode::Powersave),
+            (true, Some(10), true, ProfileMode::Performance),
+            (true, Some(5), true, ProfileMode::Performance),
+            (true, Some(50), true, ProfileMode::Performance),
+            (true, None, false, ProfileMode::Balance),
+            (false, Some(80), true, ProfileMode::Powersave),
+        ];
+
+        for (screen_awake, battery_pct, game_active, expected) in scenarios {
+            assert_eq!(
+                automatic_profile_target(screen_awake, battery_pct, game_active),
+                expected,
+                "battery={battery_pct:?}, game_active={game_active}, screen_awake={screen_awake}"
+            );
+        }
+    }
+
+    #[test]
+    fn battery_threshold_is_inclusive_at_fifteen_percent() {
+        assert_eq!(AUTO_PROFILE_LOW_BATTERY_THRESHOLD, 15);
+        assert_eq!(
+            evaluate(Some(15), None, false, None, None, false, true, true),
+            PolicyDecision::Powersave
+        );
+        assert_eq!(
+            evaluate(Some(16), None, false, None, None, false, true, true),
+            PolicyDecision::NoForeground
+        );
+    }
+
+    #[test]
+    fn low_battery_without_game_selects_powersave() {
+        for pct in [Some(15), Some(10), Some(5), Some(0)] {
+            assert_eq!(
+                evaluate(pct, None, false, None, None, false, true, true),
+                PolicyDecision::Powersave
+            );
+            assert!(matches!(
+                evaluate(pct, Some("com.android.launcher"), false, None, Some(123), true, true, true),
+                PolicyDecision::Powersave
+            ));
+        }
+    }
+
+    #[test]
+    fn game_has_priority_at_low_battery_on_entry_and_during_session() {
+        let pkg = "com.example.game";
+        assert_eq!(
+            evaluate(Some(10), Some(pkg), true, None, Some(123), true, true, true),
+            PolicyDecision::EnterGame {
+                pkg,
+                pid: Some(123),
+                pids: &PIDS,
+            }
+        );
+        assert_eq!(
+            evaluate(Some(5), Some(pkg), true, Some(pkg), Some(123), true, true, true),
+            PolicyDecision::SameAppFas { pkg, pids: &PIDS }
+        );
+    }
+
+    #[test]
+    fn game_keeps_priority_when_battery_crosses_threshold_in_both_directions() {
+        let pkg = "com.example.game";
+        for pct in [Some(80), Some(16), Some(15), Some(10), Some(5)] {
+            assert!(matches!(
+                evaluate(pct, Some(pkg), true, Some(pkg), Some(123), true, true, true),
+                PolicyDecision::SameAppFas { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn game_is_not_downgraded_when_fas_is_disabled_or_unavailable() {
+        let pkg = "com.example.game";
+        for (fas_enabled, fas_available) in [(false, true), (true, false), (false, false)] {
+            assert_eq!(
+                evaluate(Some(10), Some(pkg), true, Some(pkg), Some(123), true, fas_enabled, fas_available),
+                PolicyDecision::SameAppMonitor { pkg }
+            );
+        }
+    }
+
+    #[test]
+    fn recognized_game_wins_before_pid_resolution_finishes() {
+        let pkg = "com.example.game";
+        assert_eq!(
+            evaluate(Some(10), Some(pkg), true, None, None, false, true, false),
+            PolicyDecision::EnterGame {
+                pkg,
+                pid: None,
+                pids: &[],
+            }
+        );
+    }
+
+    #[test]
+    fn android_battery_saver_flag_does_not_replace_battery_percentage() {
+        let snapshot = SystemSnapshot {
+            power: PowerSnapshot {
+                screen_awake: true,
+                battery_saver: true,
+                battery_pct: Some(80),
+            },
+            foreground_pkg: None,
+            focused_pid: None,
+            package_pids: &[],
+            is_pid_valid: false,
             is_floating: false,
         };
         let context = PolicyContext {
@@ -158,18 +316,15 @@ mod tests {
             is_whitelisted: false,
             fas_enabled: true,
             fas_available: true,
-            respect_battery_saver,
         };
-        PolicyEngine::evaluate(&snapshot, &context)
+        assert_eq!(PolicyEngine::evaluate(&snapshot, &context), PolicyDecision::NoForeground);
     }
 
     #[test]
-    fn battery_saver_does_not_override_selected_profile_by_default() {
-        assert!(matches!(decision(false), PolicyDecision::NonWhitelisted { .. }));
-    }
-
-    #[test]
-    fn battery_saver_can_be_enabled_as_an_explicit_policy_override() {
-        assert_eq!(decision(true), PolicyDecision::Powersave);
+    fn unknown_battery_level_falls_back_to_balance_path() {
+        assert_eq!(
+            evaluate(None, None, false, None, None, false, true, true),
+            PolicyDecision::NoForeground
+        );
     }
 }

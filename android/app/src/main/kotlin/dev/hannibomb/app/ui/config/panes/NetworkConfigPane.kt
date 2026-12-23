@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -354,22 +355,58 @@ fun NetworkConfigPane() {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { exportWifiLauncher.launch("hannibomb-wifi-backup.xml") },
-                            enabled = !working,
-                        ) {
-                            androidx.compose.material3.Icon(Icons.Outlined.CloudDownload, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.net_backup_xml))
-                        }
-                        OutlinedButton(
-                            onClick = { importWifiLauncher.launch(arrayOf("text/xml", "application/xml", "text/*", "application/octet-stream")) },
-                            enabled = !working,
-                        ) {
-                            androidx.compose.material3.Icon(Icons.Outlined.CloudUpload, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.net_restore_xml))
+                    // Keep both Wi-Fi actions readable on narrow phones. A side-by-side
+                    // Row can measure the first button at its full intrinsic width and
+                    // squeeze the restore button until its label wraps one character wide.
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        if (maxWidth < 420.dp) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { exportWifiLauncher.launch("hannibomb-wifi-backup.xml") },
+                                    enabled = !working,
+                                ) {
+                                    androidx.compose.material3.Icon(Icons.Outlined.CloudDownload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.net_backup_xml), maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { importWifiLauncher.launch(arrayOf("text/xml", "application/xml", "text/*", "application/octet-stream")) },
+                                    enabled = !working,
+                                ) {
+                                    androidx.compose.material3.Icon(Icons.Outlined.CloudUpload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.net_restore_xml), maxLines = 1, softWrap = false)
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { exportWifiLauncher.launch("hannibomb-wifi-backup.xml") },
+                                    enabled = !working,
+                                ) {
+                                    androidx.compose.material3.Icon(Icons.Outlined.CloudDownload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.net_backup_xml), maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { importWifiLauncher.launch(arrayOf("text/xml", "application/xml", "text/*", "application/octet-stream")) },
+                                    enabled = !working,
+                                ) {
+                                    androidx.compose.material3.Icon(Icons.Outlined.CloudUpload, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.net_restore_xml), maxLines = 1, softWrap = false)
+                                }
+                            }
                         }
                     }
 

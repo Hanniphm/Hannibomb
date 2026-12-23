@@ -23,11 +23,11 @@ impl Daemon {
             None => false,
         };
 
-        let (fas_enabled, respect_battery_saver) = self
+        let fas_enabled = self
             ._shared_settings
             .read()
-            .map(|s| (s.fas.enabled, s.daemon.respect_battery_saver))
-            .unwrap_or((true, false));
+            .map(|s| s.fas.enabled)
+            .unwrap_or(true);
 
         let last_pkg = effective_last_pkg(
             self.last.pkg.as_deref(),
@@ -39,16 +39,16 @@ impl Daemon {
             is_whitelisted,
             fas_enabled,
             fas_available: self.fas_controller.is_some(),
-            respect_battery_saver,
         };
 
         let decision = PolicyEngine::evaluate(&snapshot, &ctx);
         tracing::debug!(
             target: "hannibomb::pipeline",
-            "Pipeline decision: pkg={:?} pid={:?} whitelisted={} -> {:?}",
+            "Pipeline decision: pkg={:?} pid={:?} whitelisted={} battery={:?}% -> {:?}",
             input.foreground_pkg,
             input.focused_pid,
             is_whitelisted,
+            input.power.battery_pct,
             decision
         );
         decision
