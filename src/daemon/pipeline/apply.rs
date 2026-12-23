@@ -386,27 +386,29 @@ impl Daemon {
             .unwrap_or(true);
         let enable_dnd = global_dnd && game_cfg.map(|cfg| cfg.enable_dnd).unwrap_or(true);
 
-        let _profile_guard = self
-            .profile_lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
-        let active_mode_differs = self
-            .active_mode
-            .read()
-            .ok()
-            .is_none_or(|active| *active != ProfileMode::Performance);
-        if self.last.profile_mode != Some(ProfileMode::Performance)
-            || active_mode_differs
-            || self.last.governor.as_deref() != Some(governor.as_str())
         {
-            profile::apply_performance_with_config(&governor, enable_dnd, primary_pid)?;
-            self.last.profile_mode = Some(ProfileMode::Performance);
-            self.last.governor = Some(governor.clone());
-            if let Ok(mut active) = self.active_mode.write() {
-                *active = ProfileMode::Performance;
+            let _profile_guard = self
+                .profile_lock
+                .lock()
+                .map_err(|_| anyhow::anyhow!("profile lock poisoned"))?;
+            let active_mode_differs = self
+                .active_mode
+                .read()
+                .ok()
+                .is_none_or(|active| *active != ProfileMode::Performance);
+            if self.last.profile_mode != Some(ProfileMode::Performance)
+                || active_mode_differs
+                || self.last.governor.as_deref() != Some(governor.as_str())
+            {
+                profile::apply_performance_with_config(&governor, enable_dnd, primary_pid)?;
+                self.last.profile_mode = Some(ProfileMode::Performance);
+                self.last.governor = Some(governor.clone());
+                if let Ok(mut active) = self.active_mode.write() {
+                    *active = ProfileMode::Performance;
+                }
+                self.expected_game_governor = Some(governor);
+                debug!(target: "hannibomb::profile", "[AUTO PROFILE] Reasserted Performance for foreground game {}", pkg);
             }
-            self.expected_game_governor = Some(governor);
-            debug!(target: "hannibomb::profile", "[AUTO PROFILE] Reasserted Performance for foreground game {}", pkg);
         }
 
         self.set_last_pkg(pkg);
