@@ -158,8 +158,8 @@ impl Daemon {
             warn!(target: "hannibomb::profile", "Profile lock poisoned; skipping profile application");
             return;
         };
-        // No game means Auto Profile owns the base state: Balance above the
-        // battery threshold, Powersave at/below it (selected in PolicyEngine).
+        // No game means Auto Profile owns the base state. PolicyEngine selects
+        // Powersave at/below 15% and holds it until battery recovery reaches 17%.
         // Keep the persisted manual/default preference intact for compatibility,
         // but do not let it override automatic no-game behavior.
         let active_default = ProfileMode::Balance;

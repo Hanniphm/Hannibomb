@@ -39,6 +39,7 @@ impl Daemon {
             is_whitelisted,
             fas_enabled,
             fas_available: self.fas_controller.is_some(),
+            previous_profile: self.last.profile_mode,
         };
 
         let decision = PolicyEngine::evaluate(&snapshot, &ctx);

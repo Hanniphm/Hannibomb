@@ -4,7 +4,10 @@
 // module provides cheap liveness and package verification via /proc/<pid>/cmdline.
 
 use memchr::memchr;
+use std::collections::HashMap;
 use std::fs;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// True when `/proc/<pid>` exists. Used by the tick loop to drop
 /// a stale PID reference cheaply.
@@ -78,25 +81,125 @@ pub fn parse_focused_package_from_dumpsys(dumpsys_output: &str) -> Option<String
     None
 }
 
+/// Read cumulative CPU ticks (utime + stime) and process start time from `/proc/<pid>/stat`.
+/// The start time prevents PID reuse from being mistaken for a large activity delta.
+fn read_pid_cpu_counters(pid: i32) -> Option<(u64, u64)> {
+    if pid <= 0 {
+        return None;
+    }
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_pid_stat_counters(&stat)
+}
+
+fn parse_pid_stat_counters(stat: &str) -> Option<(u64, u64)> {
+    // comm is parenthesized and may itself contain spaces or ')' characters.
+    let idx = stat.rfind(')')?;
+    let mut parts = stat.get(idx + 1..)?.split_whitespace();
+    let utime = parts.nth(11)?.parse::<u64>().ok()?; // field 14
+    let stime = parts.next()?.parse::<u64>().ok()?; // field 15
+    let start_time = parts.nth(6)?.parse::<u64>().ok()?; // field 22
+    Some((utime.saturating_add(stime), start_time))
+}
+
 /// Extract cumulative CPU ticks (utime + stime) from `/proc/<pid>/stat`.
-/// Used to isolate the active rendering engine thread/process from idle stubs.
+/// This is a counter, not a current-activity measurement; ranking uses sampled deltas below.
 pub fn get_pid_cpu_ticks(pid: i32) -> u64 {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return 0;
-    };
-    let Some(idx) = stat.rfind(')') else {
-        return 0;
-    };
-    let rest = &stat[idx + 1..];
-    let mut parts = rest.split_whitespace();
-    let utime: u64 = parts.nth(11).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let stime: u64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    utime + stime
+    read_pid_cpu_counters(pid).map(|(ticks, _)| ticks).unwrap_or(0)
+}
+
+#[derive(Debug, Clone)]
+struct CpuTickSample {
+    total_ticks: u64,
+    start_time: u64,
+    sampled_at: Instant,
+    activity_rate: u64,
+}
+
+#[derive(Default)]
+struct CpuActivityTracker {
+    previous: HashMap<i32, CpuTickSample>,
+}
+
+impl CpuActivityTracker {
+    fn update(&mut self, samples: &[(i32, u64, u64)], now: Instant) -> HashMap<i32, u64> {
+        const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(200);
+        let mut next = HashMap::with_capacity(samples.len());
+        let mut deltas = HashMap::with_capacity(samples.len());
+
+        for &(pid, total_ticks, start_time) in samples {
+            let previous = self.previous.get(&pid);
+            let sample = match previous {
+                Some(previous) if previous.start_time == start_time => {
+                    let elapsed = now.saturating_duration_since(previous.sampled_at);
+                    if elapsed < MIN_SAMPLE_INTERVAL {
+                        previous.clone()
+                    } else if elapsed <= Duration::from_secs(3) {
+                        let delta_ticks = total_ticks.saturating_sub(previous.total_ticks);
+                        let elapsed_nanos = elapsed.as_nanos().max(1);
+                        let ticks_per_second = (u128::from(delta_ticks)
+                            .saturating_mul(1_000_000_000)
+                            / elapsed_nanos)
+                            .min(u128::from(u64::MAX)) as u64;
+                        CpuTickSample {
+                            total_ticks,
+                            start_time,
+                            sampled_at: now,
+                            activity_rate: ticks_per_second,
+                        }
+                    } else {
+                        // A long gap is not a reliable measure of current activity.
+                        CpuTickSample {
+                            total_ticks,
+                            start_time,
+                            sampled_at: now,
+                            activity_rate: 0,
+                        }
+                    }
+                }
+                _ => CpuTickSample {
+                    total_ticks,
+                    start_time,
+                    sampled_at: now,
+                    activity_rate: 0,
+                },
+            };
+            deltas.insert(pid, sample.activity_rate);
+            next.insert(pid, sample);
+        }
+
+        // Retain samples across different callers' PID subsets, but expire stale entries.
+        self.previous.extend(next);
+        self.previous.retain(|_, sample| {
+            now.saturating_duration_since(sample.sampled_at) <= Duration::from_secs(10)
+        });
+        deltas
+    }
+}
+
+static CPU_ACTIVITY_TRACKER: OnceLock<Mutex<CpuActivityTracker>> = OnceLock::new();
+
+/// Rank candidate PIDs by CPU tick rate sampled between scans, not lifetime totals.
+/// During the first scan (or after PID reuse), stable input order is preserved.
+fn sort_pids_by_recent_cpu_activity(pids: &mut [i32]) {
+    let samples: Vec<(i32, u64, u64)> = pids
+        .iter()
+        .filter_map(|&pid| {
+            let (ticks, start_time) = read_pid_cpu_counters(pid)?;
+            Some((pid, ticks, start_time))
+        })
+        .collect();
+    let tracker = CPU_ACTIVITY_TRACKER.get_or_init(|| Mutex::new(CpuActivityTracker::default()));
+    let deltas = tracker
+        .lock()
+        .ok()
+        .map(|mut tracker| tracker.update(&samples, Instant::now()))
+        .unwrap_or_default();
+    pids.sort_by_key(|pid| std::cmp::Reverse(deltas.get(pid).copied().unwrap_or(0)));
 }
 
 /// Find candidate PIDs for a package from Android cpusets, falling back to `/proc`
 /// only when cpusets yield nothing (or when `scan_subprocesses` is true for multi-process games).
-/// Returns PIDs sorted by activity (CPU ticks descending).
+/// Returns PIDs sorted by sampled recent CPU activity (delta ticks descending).
 pub fn find_all_pids_by_package(pkg: &str) -> Vec<i32> {
     find_pids_by_package_impl(pkg, false)
 }
@@ -152,9 +255,9 @@ fn find_pids_by_package_impl(pkg: &str, scan_subprocesses: bool) -> Vec<i32> {
         }
     }
 
-    // Sort by CPU activity descending so the primary render process is first
+    // Use recent CPU deltas so long-lived idle processes do not win by lifetime totals.
     if candidates.len() > 1 {
-        candidates.sort_unstable_by_key(|&a| std::cmp::Reverse(get_pid_cpu_ticks(a)));
+        sort_pids_by_recent_cpu_activity(&mut candidates);
     }
     candidates
 }
@@ -275,7 +378,7 @@ pub fn detect_foreground_task_from_cpuset_paths(
             continue;
         };
 
-        let mut candidates: Vec<(i32, String, u64)> = Vec::new();
+        let mut candidates: Vec<(i32, String)> = Vec::new();
         for line in content.lines() {
             let Ok(pid) = line.trim().parse::<i32>() else {
                 continue;
@@ -291,11 +394,19 @@ pub fn detect_foreground_task_from_cpuset_paths(
                 continue;
             }
 
-            let ticks = get_pid_cpu_ticks(pid);
-            candidates.push((pid, pkg, ticks));
+            candidates.push((pid, pkg));
         }
 
-        if let Some((pid, pkg, _)) = candidates.into_iter().max_by_key(|&(_, _, ticks)| ticks) {
+        if !candidates.is_empty() {
+            let mut pids: Vec<i32> = candidates.iter().map(|(pid, _)| *pid).collect();
+            sort_pids_by_recent_cpu_activity(&mut pids);
+            let selected_pid = pids[0];
+            let Some((pid, pkg)) = candidates
+                .into_iter()
+                .find(|(pid, _)| *pid == selected_pid)
+            else {
+                continue;
+            };
             return Some(crate::platform::binder::ForegroundTask {
                 package: pkg,
                 pid: Some(pid),
@@ -305,4 +416,46 @@ pub fn detect_foreground_task_from_cpuset_paths(
     }
 
     None
+}
+
+#[cfg(test)]
+mod cpu_activity_tests {
+    use super::{CpuActivityTracker, parse_pid_stat_counters};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn parses_stat_with_parentheses_in_process_name() {
+        // The suffix fields follow Linux procfs /proc/<pid>/stat field ordering.
+        let mut fields = vec!["S".to_string()];
+        fields.extend((4..=13).map(|value| value.to_string()));
+        fields.push("100".to_string()); // utime (field 14)
+        fields.push("25".to_string()); // stime (field 15)
+        fields.extend((16..=21).map(|value| value.to_string()));
+        fields.push("9876".to_string()); // starttime (field 22)
+        let stat = format!("123 (game(process)) {}", fields.join(" "));
+        assert_eq!(parse_pid_stat_counters(&stat), Some((125, 9876)));
+    }
+
+    #[test]
+    fn tracker_ranks_by_delta_and_resets_on_pid_reuse() {
+        let mut tracker = CpuActivityTracker::default();
+        let t0 = Instant::now();
+        let first = tracker.update(&[(10, 100, 1), (20, 900, 2)], t0);
+        assert_eq!(first.get(&10), Some(&0));
+        assert_eq!(first.get(&20), Some(&0));
+
+        let second = tracker.update(
+            &[(10, 130, 1), (20, 910, 2)],
+            t0 + Duration::from_millis(250),
+        );
+        assert_eq!(second.get(&10), Some(&120));
+        assert_eq!(second.get(&20), Some(&40));
+
+        let reused = tracker.update(
+            &[(10, 5, 99), (20, 920, 2)],
+            t0 + Duration::from_millis(500),
+        );
+        assert_eq!(reused.get(&10), Some(&0));
+        assert_eq!(reused.get(&20), Some(&40));
+    }
 }

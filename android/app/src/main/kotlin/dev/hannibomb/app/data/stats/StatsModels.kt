@@ -116,6 +116,8 @@ data class ThermalThrottling(
     val gpu_cooling_state: Long? = null,
     val cpu_threshold_c: Float? = null,
     val gpu_threshold_c: Float? = null,
+    val system_throttled: Boolean? = null,
+    val system_headroom_c: Float? = null,
 )
 
 @Immutable
@@ -361,6 +363,8 @@ object StatsParser {
                                 gpu_cooling_state = if (obj.isNull("gpu_cooling_state")) null else obj.optLong("gpu_cooling_state"),
                                 cpu_threshold_c = if (obj.isNull("cpu_threshold_c")) null else obj.optDouble("cpu_threshold_c").toFloat(),
                                 gpu_threshold_c = if (obj.isNull("gpu_threshold_c")) null else obj.optDouble("gpu_threshold_c").toFloat(),
+                                system_throttled = if (obj.isNull("system_throttled")) null else obj.optBoolean("system_throttled"),
+                                system_headroom_c = if (obj.isNull("system_headroom_c")) null else obj.optDouble("system_headroom_c").toFloat(),
                             )
                         },
                     )

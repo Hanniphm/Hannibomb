@@ -63,18 +63,15 @@ impl ThermalCollector {
             {
                 let cpu = hal.cpu_temp_c.or(hal.skin_temp_c);
                 let gpu = hal.gpu_temp_c;
-                if cpu.is_some() && gpu.is_some() {
+                let sysfs = (cpu.is_none() || gpu.is_none()).then(read_sysfs_zones);
+                let cpu = cpu.or_else(|| sysfs.as_ref().and_then(|value| value.cpu_temp_c));
+                let gpu = gpu.or_else(|| sysfs.as_ref().and_then(|value| value.gpu_temp_c));
+                let has_hal_thermal_evidence = hal.throttling_info.system_throttled.is_some()
+                    || hal.throttling_info.system_headroom_c.is_some();
+                if cpu.is_some() || gpu.is_some() || has_hal_thermal_evidence {
                     return ThermalSnapshot {
                         cpu_temp_c: cpu,
                         gpu_temp_c: gpu,
-                        throttling: Some(hal.throttling_info),
-                    };
-                }
-                if cpu.is_some() || gpu.is_some() {
-                    let sysfs = read_sysfs_zones();
-                    return ThermalSnapshot {
-                        cpu_temp_c: cpu.or(sysfs.cpu_temp_c),
-                        gpu_temp_c: gpu.or(sysfs.gpu_temp_c),
                         throttling: Some(hal.throttling_info),
                     };
                 }
@@ -88,7 +85,7 @@ impl ThermalCollector {
                 return ThermalSnapshot {
                     cpu_temp_c: snap.cpu_temp_c.or(sysfs.cpu_temp_c),
                     gpu_temp_c: snap.gpu_temp_c.or(sysfs.gpu_temp_c),
-                    throttling: None,
+                    throttling: snap.throttling,
                 };
             }
         }
@@ -123,6 +120,7 @@ fn read_thermal_service() -> Option<ThermalSnapshot> {
 
     let mut cpu_temp_c: Option<f32> = None;
     let mut gpu_temp_c: Option<f32> = None;
+    let mut system_throttled: Option<bool> = None;
 
     for _ in 0..count {
         let is_present = rep.read_i32().ok()?;
@@ -132,30 +130,36 @@ fn read_thermal_service() -> Option<ThermalSnapshot> {
         let val = rep.read_f32().ok()?;
         let typ = rep.read_i32().ok()?;
         let _name: Option<String> = rep.read().ok();
-        let _status = rep.read_i32().ok()?;
+        let status = rep.read_i32().ok()?;
 
-        if val <= 0.0 || val >= 150.0 {
+        if !val.is_finite() || val <= 0.0 || val >= 150.0 {
             continue;
+        }
+        if (0..=6).contains(&status) {
+            system_throttled = Some(system_throttled.unwrap_or(false) || status > 0);
         }
 
         match typ {
-            0 => {
-                // Type 0 = CPU
+            0 | 3 | 12 => {
+                // CPU, Skin, or SoC temperature is the available CPU-class reading.
                 cpu_temp_c = Some(cpu_temp_c.unwrap_or(0.0).max(val));
             }
             1 => {
-                // Type 1 = GPU
+                // GPU
                 gpu_temp_c = Some(gpu_temp_c.unwrap_or(0.0).max(val));
             }
             _ => {}
         }
     }
 
-    if cpu_temp_c.is_some() || gpu_temp_c.is_some() {
+    if cpu_temp_c.is_some() || gpu_temp_c.is_some() || system_throttled.is_some() {
         Some(ThermalSnapshot {
             cpu_temp_c,
             gpu_temp_c,
-            throttling: None,
+            throttling: Some(ThermalThrottling {
+                system_throttled,
+                ..ThermalThrottling::default()
+            }),
         })
     } else {
         None

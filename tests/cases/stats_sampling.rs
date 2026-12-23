@@ -88,6 +88,8 @@ async fn live_metrics_override_stale_hardware_and_preserve_session() {
         gpu_cooling_state: Some(0),
         cpu_threshold_c: Some(95.0),
         gpu_threshold_c: Some(95.0),
+        system_throttled: Some(true),
+        system_headroom_c: Some(42.0),
     };
     let live = TelemetrySnapshot {
         cpu: Some(cpu(55.0)),
@@ -112,6 +114,8 @@ async fn live_metrics_override_stale_hardware_and_preserve_session() {
         data["thermal"]["throttling"],
         serde_json::to_value(throttling).unwrap()
     );
+    assert_eq!(data["thermal"]["throttling"]["system_throttled"], true);
+    assert_eq!(data["thermal"]["throttling"]["system_headroom_c"], 42.0);
     assert_eq!(data["session"]["pkg"], "com.example.game");
     assert_eq!(data["session"]["profile"], "fast");
     assert_eq!(data["session"]["active"], true);

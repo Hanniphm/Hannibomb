@@ -5,7 +5,8 @@ pub use crate::platform::thermal::zones as thermal;
 
 use crate::platform::cpu::ceiling::CoreLayout;
 
-/// CPU/GPU mitigation reported by Thermal HAL; missing values mean unavailable evidence.
+/// Per-CPU/GPU and device-wide mitigation reported by Thermal HAL;
+/// missing values mean unavailable evidence.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ThermalThrottling {
@@ -17,6 +18,10 @@ pub struct ThermalThrottling {
     pub gpu_cooling_state: Option<u64>,
     pub cpu_threshold_c: Option<f32>,
     pub gpu_threshold_c: Option<f32>,
+    /// Device-wide throttling state aggregated across every valid Thermal HAL sensor.
+    pub system_throttled: Option<bool>,
+    /// Conservative minimum distance to any reported sensor hot threshold.
+    pub system_headroom_c: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default)]

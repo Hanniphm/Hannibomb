@@ -9,28 +9,44 @@
 
 /// Battery percentage at or below which the automatic no-game profile is Powersave.
 pub const AUTO_PROFILE_LOW_BATTERY_THRESHOLD: u8 = 15;
+/// Battery level at which Powersave is released after a low-battery transition.
+pub const AUTO_PROFILE_RECOVERY_THRESHOLD: u8 = 17;
 
-/// Resolve the automatic target profile from one coherent snapshot.
-///
-/// Unknown battery readings are treated as normal battery conditions. The
-/// screen-off behavior remains the pre-existing unconditional Powersave rule.
+/// Stateless resolver used when no previous automatic profile is available.
 #[inline]
 pub fn automatic_profile_target(
     screen_awake: bool,
     battery_pct: Option<u8>,
     game_is_foreground: bool,
 ) -> crate::core::profile::ProfileMode {
+    automatic_profile_target_with_previous(screen_awake, battery_pct, game_is_foreground, None)
+}
+
+/// Resolve the automatic target with battery hysteresis.
+///
+/// A no-game session enters Powersave at 15% or below. Once in Powersave,
+/// it stays there at 16% and recovers to Balance at 17% or above. Game
+/// foreground always wins over battery policy; screen-off remains Powersave.
+#[inline]
+pub fn automatic_profile_target_with_previous(
+    screen_awake: bool,
+    battery_pct: Option<u8>,
+    game_is_foreground: bool,
+    previous_profile: Option<crate::core::profile::ProfileMode>,
+) -> crate::core::profile::ProfileMode {
     use crate::core::profile::ProfileMode;
 
-    if !screen_awake
-        || (!game_is_foreground
-            && battery_pct.is_some_and(|pct| pct <= AUTO_PROFILE_LOW_BATTERY_THRESHOLD))
-    {
+    if !screen_awake {
         ProfileMode::Powersave
     } else if game_is_foreground {
         ProfileMode::Performance
     } else {
-        ProfileMode::Balance
+        match battery_pct {
+            Some(pct) if pct <= AUTO_PROFILE_LOW_BATTERY_THRESHOLD => ProfileMode::Powersave,
+            Some(pct) if pct >= AUTO_PROFILE_RECOVERY_THRESHOLD => ProfileMode::Balance,
+            Some(_) if previous_profile == Some(ProfileMode::Powersave) => ProfileMode::Powersave,
+            Some(_) | None => ProfileMode::Balance,
+        }
     }
 }
 
@@ -64,6 +80,8 @@ pub struct PolicyContext<'p> {
     pub is_whitelisted: bool,
     pub fas_enabled: bool,
     pub fas_available: bool,
+    /// Last successfully applied profile, used for the 15%/17% battery hysteresis.
+    pub previous_profile: Option<crate::core::profile::ProfileMode>,
 }
 
 /// Operational action determined by the policy engine.
@@ -105,10 +123,11 @@ impl PolicyEngine {
         let game_is_foreground = snapshot.foreground_pkg.is_some() && ctx.is_whitelisted;
         // GAME PRIORITY > BATTERY PRIORITY. This is the single profile target
         // resolver used by both decision logic and transition logging.
-        if automatic_profile_target(
+        if automatic_profile_target_with_previous(
             snapshot.power.screen_awake,
             snapshot.power.battery_pct,
             game_is_foreground,
+            ctx.previous_profile,
         ) == crate::core::profile::ProfileMode::Powersave
         {
             return PolicyDecision::Powersave;
@@ -188,14 +207,15 @@ mod tests {
             is_whitelisted,
             fas_enabled,
             fas_available,
+            previous_profile: None,
         };
         PolicyEngine::evaluate(&snapshot, &context)
     }
 
     #[test]
     fn automatic_profile_target_matches_required_priority_matrix() {
-        use crate::core::profile::ProfileMode;
         use super::automatic_profile_target;
+        use crate::core::profile::ProfileMode;
 
         let scenarios = [
             (true, Some(80), false, ProfileMode::Balance),
@@ -216,6 +236,58 @@ mod tests {
                 "battery={battery_pct:?}, game_active={game_active}, screen_awake={screen_awake}"
             );
         }
+    }
+
+    #[test]
+    fn battery_hysteresis_holds_powersave_until_seventeen_percent() {
+        use super::automatic_profile_target_with_previous;
+        use crate::core::profile::ProfileMode;
+
+        assert_eq!(
+            automatic_profile_target_with_previous(
+                true,
+                Some(15),
+                false,
+                Some(ProfileMode::Balance),
+            ),
+            ProfileMode::Powersave
+        );
+        assert_eq!(
+            automatic_profile_target_with_previous(
+                true,
+                Some(16),
+                false,
+                Some(ProfileMode::Powersave),
+            ),
+            ProfileMode::Powersave
+        );
+        assert_eq!(
+            automatic_profile_target_with_previous(
+                true,
+                Some(17),
+                false,
+                Some(ProfileMode::Powersave),
+            ),
+            ProfileMode::Balance
+        );
+        assert_eq!(
+            automatic_profile_target_with_previous(
+                true,
+                Some(16),
+                false,
+                Some(ProfileMode::Balance),
+            ),
+            ProfileMode::Balance
+        );
+        assert_eq!(
+            automatic_profile_target_with_previous(
+                true,
+                Some(5),
+                true,
+                Some(ProfileMode::Powersave),
+            ),
+            ProfileMode::Performance
+        );
     }
 
     #[test]
@@ -316,6 +388,7 @@ mod tests {
             is_whitelisted: false,
             fas_enabled: true,
             fas_available: true,
+            previous_profile: None,
         };
         assert_eq!(PolicyEngine::evaluate(&snapshot, &context), PolicyDecision::NoForeground);
     }

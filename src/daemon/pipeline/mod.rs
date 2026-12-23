@@ -33,10 +33,11 @@ impl Daemon {
         let previous_profile = self.last.profile_mode;
         let previous_active_mode = self.active_mode.read().ok().map(|mode| *mode);
         let previous_battery_pct = self.last.battery_pct;
-        let target_profile = crate::core::policy::automatic_profile_target(
+        let target_profile = crate::core::policy::automatic_profile_target_with_previous(
             input.power.screen_awake,
             input.power.battery_pct,
             game_is_foreground,
+            previous_profile,
         );
 
         let decision = self.decide(&input, gamelist);

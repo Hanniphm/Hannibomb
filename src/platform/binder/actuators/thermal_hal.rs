@@ -65,6 +65,7 @@ impl ThermalCache {
         } else if self.temperatures.len() < 256 {
             self.temperatures.push(sample);
         }
+        self.refreshed_at = Some(std::time::Instant::now());
         self.rebuild();
     }
 }
@@ -77,15 +78,49 @@ impl ThermalHalState {
         thresholds: &[TemperatureThreshold],
     ) -> Self {
         let mut state = ThermalHalState::default();
-        for sample in temperatures {
+        let valid_temperatures: Vec<&TemperatureSample> = temperatures
+            .iter()
+            .filter(|sample| {
+                sample.value.is_finite() && sample.value > 0.0 && sample.value < 150.0
+            })
+            .collect();
+        for sample in &valid_temperatures {
             state.apply_sample(sample.typ, sample.value, sample.severity);
         }
-        state.throttling = temperatures
+        state.throttling = valid_temperatures
             .iter()
-            .filter(|s| s.value.is_finite())
-            .map(|s| ThrottlingSeverity::from_i32(s.severity))
+            .map(|sample| ThrottlingSeverity::from_i32(sample.severity))
             .max()
             .unwrap_or_default();
+
+        let has_valid_severity = valid_temperatures
+            .iter()
+            .any(|sample| (0..=6).contains(&sample.severity));
+        let has_cooling_devices = cooling_devices.is_some_and(|samples| !samples.is_empty());
+        let system_throttled = if has_valid_severity || has_cooling_devices {
+            Some(
+                valid_temperatures.iter().any(|sample| {
+                    (0..=6).contains(&sample.severity) && sample.severity > 0
+                }) || cooling_devices
+                    .is_some_and(|samples| samples.iter().any(|sample| sample.state > 0)),
+            )
+        } else {
+            None
+        };
+        let system_headroom_c = valid_temperatures
+            .iter()
+            .filter_map(|sample| {
+                let threshold = thresholds
+                    .iter()
+                    .filter(|item| item.typ == sample.typ && item.name == sample.name)
+                    .flat_map(|item| item.hot.iter().skip(1).copied())
+                    .filter(|value| value.is_finite() && *value > 0.0 && *value < 150.0)
+                    .min_by(f32::total_cmp)?;
+                Some((threshold - sample.value).max(0.0))
+            })
+            .min_by(f32::total_cmp);
+        state.throttling_info.system_throttled = system_throttled;
+        state.throttling_info.system_headroom_c = system_headroom_c;
         for (typ, throttled, severity, cooling, threshold) in [
             (
                 0,
@@ -102,9 +137,9 @@ impl ThermalHalState {
                 &mut state.throttling_info.gpu_threshold_c,
             ),
         ] {
-            *severity = temperatures
+            *severity = valid_temperatures
                 .iter()
-                .filter(|s| s.typ == typ && s.value.is_finite() && (0..=6).contains(&s.severity))
+                .filter(|s| s.typ == typ && (0..=6).contains(&s.severity))
                 .map(|s| s.severity)
                 .max();
             *cooling = cooling_devices.and_then(|samples| {
@@ -122,7 +157,7 @@ impl ThermalHalState {
                 .iter()
                 .filter(|t| {
                     t.typ == typ
-                        && temperatures
+                        && valid_temperatures
                             .iter()
                             .any(|s| s.typ == t.typ && s.name == t.name)
                 })
@@ -244,7 +279,12 @@ pub fn cached_thermal_hal_state() -> Option<ThermalHalState> {
             return None;
         }
         let state = cache.state;
-        if state.cpu_temp_c.is_some() || state.gpu_temp_c.is_some() || state.skin_temp_c.is_some() {
+        if state.cpu_temp_c.is_some()
+            || state.gpu_temp_c.is_some()
+            || state.skin_temp_c.is_some()
+            || state.throttling_info.system_throttled.is_some()
+            || state.throttling_info.system_headroom_c.is_some()
+        {
             Some(state)
         } else {
             None
@@ -505,4 +545,54 @@ pub fn read_thresholds(p: &mut rsbinder::Parcel) -> rsbinder::Result<Vec<Tempera
         thresholds.push(threshold);
     }
     Ok(thresholds)
+}
+
+#[cfg(test)]
+mod aggregate_tests {
+    use super::{CoolingSample, TemperatureSample, TemperatureThreshold, ThermalHalState};
+
+    fn sample(typ: i32, name: &str, value: f32, severity: i32) -> TemperatureSample {
+        TemperatureSample {
+            typ,
+            name: name.to_owned(),
+            value,
+            severity,
+        }
+    }
+
+    #[test]
+    fn generic_npu_sensor_supplies_system_status_and_headroom() {
+        let temperatures = [sample(8, "npu-thermal", 70.0, 0)];
+        let thresholds = [TemperatureThreshold {
+            typ: 8,
+            name: "npu-thermal".to_owned(),
+            hot: vec![0.0, 85.0, 95.0],
+        }];
+        let state = ThermalHalState::from_samples(&temperatures, Some(&[]), &thresholds);
+
+        assert_eq!(state.cpu_temp_c, None);
+        assert_eq!(state.gpu_temp_c, None);
+        assert_eq!(state.throttling_info.system_throttled, Some(false));
+        assert_eq!(state.throttling_info.system_headroom_c, Some(15.0));
+    }
+
+    #[test]
+    fn generic_sensor_severity_and_cooling_device_mark_system_throttled() {
+        let throttled = [sample(11, "modem", 72.0, 3)];
+        let state = ThermalHalState::from_samples(&throttled, None, &[]);
+        assert_eq!(state.throttling_info.system_throttled, Some(true));
+
+        let nominal = [sample(10, "display", 40.0, 0)];
+        let cooling = [CoolingSample { typ: 9, state: 2 }];
+        let state = ThermalHalState::from_samples(&nominal, Some(&cooling), &[]);
+        assert_eq!(state.throttling_info.system_throttled, Some(true));
+    }
+
+    #[test]
+    fn invalid_generic_sensor_values_do_not_create_thermal_availability() {
+        let invalid = [sample(8, "npu-thermal", f32::NAN, 5)];
+        let state = ThermalHalState::from_samples(&invalid, None, &[]);
+        assert_eq!(state.throttling_info.system_throttled, None);
+        assert_eq!(state.throttling_info.system_headroom_c, None);
+    }
 }

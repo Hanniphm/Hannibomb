@@ -8,10 +8,13 @@ fun Boolean?.throttlingStatus(): ThrottlingStatus = when (this) {
     null -> ThrottlingStatus.UNAVAILABLE
 }
 
-fun Thermal.throttlingStatus(): ThrottlingStatus = when {
-    throttling?.cpu_throttled == true || throttling?.gpu_throttled == true -> ThrottlingStatus.ACTIVE
-    throttling?.cpu_throttled == false && throttling.gpu_throttled == false -> ThrottlingStatus.INACTIVE
-    else -> ThrottlingStatus.UNAVAILABLE
+fun Thermal.throttlingStatus(): ThrottlingStatus {
+    throttling?.system_throttled?.let { return it.throttlingStatus() }
+    return when {
+        throttling?.cpu_throttled == true || throttling?.gpu_throttled == true -> ThrottlingStatus.ACTIVE
+        throttling?.cpu_throttled == false && throttling.gpu_throttled == false -> ThrottlingStatus.INACTIVE
+        else -> ThrottlingStatus.UNAVAILABLE
+    }
 }
 
 fun Thermal.maxTemperatureC(): Float? =
@@ -19,10 +22,12 @@ fun Thermal.maxTemperatureC(): Float? =
 
 fun Float?.thermalThresholdC(): Float? = this?.takeIf { it.isFinite() && it > 0f && it < 150f }
 
-fun Thermal.headroomC(): Float? = listOfNotNull(
-    thresholdMargin(cpu_c, throttling?.cpu_threshold_c),
-    thresholdMargin(gpu_c, throttling?.gpu_threshold_c),
-).minOrNull()
+fun Thermal.headroomC(): Float? =
+    throttling?.system_headroom_c?.takeIf { it.isFinite() && it >= 0f && it < 150f }
+        ?: listOfNotNull(
+            thresholdMargin(cpu_c, throttling?.cpu_threshold_c),
+            thresholdMargin(gpu_c, throttling?.gpu_threshold_c),
+        ).minOrNull()
 
 fun Thermal.thresholdProgress(): Float? = listOfNotNull(
     thresholdRatio(cpu_c, throttling?.cpu_threshold_c),

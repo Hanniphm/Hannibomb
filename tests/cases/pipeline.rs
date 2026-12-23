@@ -33,6 +33,7 @@ fn evaluate(
         is_whitelisted,
         fas_enabled,
         fas_available,
+        previous_profile: None,
     };
     PolicyEngine::evaluate(&snapshot, &context)
 }

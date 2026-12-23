@@ -124,6 +124,7 @@ fn test_rapid_app_switching_stability() {
             is_whitelisted,
             fas_enabled: true,
             fas_available: true,
+            previous_profile: None,
         };
 
         let decision = PolicyEngine::evaluate(&snapshot, &ctx);
