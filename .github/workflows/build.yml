@@ -1,6 +1,9 @@
 name: Build hannibomb
 
 on:
+  push:
+    branches:
+      - fix/smart-auto-profile-wifi
   workflow_dispatch:
     inputs:
       variant:
@@ -19,5 +22,5 @@ jobs:
   build:
     uses: ./.github/workflows/build-jobs.yml
     with:
-      variant: ${{ inputs.variant }}
+      variant: ${{ inputs.variant || 'Nightly' }}
     secrets: inherit

@@ -42,6 +42,25 @@ jobs:
           echo "https://${{ github.actor }}:${{ secrets.GH_PAT }}@github.com" > ~/.git-credentials
       - uses: ./.github/actions/setup-tools
 
+  rust-tests:
+    needs: setup
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-tools
+      - name: Cache Cargo Registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-tests-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-tests-
+      - name: Run Rust library tests
+        run: cargo test --locked --target x86_64-unknown-linux-gnu --lib
+      - name: Run Auto Profile integration tests
+        run: cargo test --locked --target x86_64-unknown-linux-gnu --test tests auto_profile -- --nocapture
+
   rust-binary:
     needs: setup
     runs-on: ubuntu-24.04
@@ -168,7 +187,7 @@ jobs:
             android/app/build/outputs/apk/release/*.apk
 
   package:
-    needs: [rust-binary, android-apk]
+    needs: [rust-tests, rust-binary, android-apk]
     runs-on: ubuntu-24.04
     outputs:
       zip_name: ${{ steps.package.outputs.zip_name }}
