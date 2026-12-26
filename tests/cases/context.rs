@@ -112,32 +112,27 @@ fn test_should_apply_global_governor_rules() {
         ProfileMode::Performance,
         ProfileMode::Fast,
     ] {
-        assert!(should_apply_global_governor(mode, true, false, None));
-        assert!(should_apply_global_governor(mode, true, false, Some("")));
+        assert!(should_apply_global_governor(
+            mode, true, false, false, None
+        ));
+        assert!(should_apply_global_governor(
+            mode, true, false, false, Some("")
+        ));
         assert!(!should_apply_global_governor(
-            mode,
-            true,
-            false,
-            Some("walt")
+            mode, true, false, false, Some("walt")
         ));
     }
 
     assert!(!should_apply_global_governor(
-        ProfileMode::Powersave,
-        true,
-        false,
-        None
+        ProfileMode::Powersave, true, false, false, None
     ));
     assert!(!should_apply_global_governor(
-        ProfileMode::Performance,
-        false,
-        false,
-        None
+        ProfileMode::Performance, false, false, false, None
+    ));
+    assert!(should_apply_global_governor(
+        ProfileMode::Performance, true, true, false, None
     ));
     assert!(!should_apply_global_governor(
-        ProfileMode::Performance,
-        true,
-        true,
-        None
+        ProfileMode::Performance, true, true, true, None
     ));
 }
