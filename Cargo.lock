@@ -124,34 +124,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hannibomb"
-version = "2.3.0"
-dependencies = [
- "anyhow",
- "clap",
- "criterion",
- "dhat",
- "kala-ebpf",
- "libc",
- "loom",
- "memchr",
- "nix",
- "notify",
- "rsbinder",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "time",
- "tokio",
- "tokio-test",
- "toml",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -572,6 +544,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "hannibomb"
+version = "2.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "criterion",
+ "dhat",
+ "kala-ebpf",
+ "libc",
+ "loom",
+ "memchr",
+ "nix",
+ "notify",
+ "rsbinder",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-test",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -789,9 +789,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "linux-raw-sys"
